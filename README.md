@@ -18,6 +18,7 @@ Grab the `.starsmod` from Releases, import your own game dump in the Stars app, 
 ![X menu](docs/screenshots/x-menu.jpg)
 ![Party](docs/screenshots/party.jpg)
 ![Battle](docs/screenshots/battle.jpg)
+![Battle moves](docs/screenshots/battle-moves.jpg)
 ![Bag](docs/screenshots/bag.jpg)
 ![PC Boxes](docs/screenshots/pc-boxes.jpg)
 ![Pokedex](docs/screenshots/pokedex.jpg)
