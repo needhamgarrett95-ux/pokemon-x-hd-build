@@ -1,4 +1,18 @@
-# Pokemon X HD menus (personal build kit)
+# Pokemon X HD menus 
+
+## Credits
+
+Built on **Stars Deluxe** by the OG team — **bigslayerrr, Goldn, HXW/Waysel07, Dowflamingow** and contributors: https://github.com/bigslayerrr/stars-deluxe
+
+The HD menu system, assets and plugin framework are theirs (GPL-3.0). This is a fan port of their work to another game, shared with Goldn's blessing. All credit for the original work goes to them.
+
+Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your own legally dumped game — no game files included.
+
+## Download
+
+Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
+
+---
 
 A patch for [Stars Deluxe](https://github.com/bigslayerrr/stars-deluxe) (GPL-3.0) and the
 GitHub build for it. Start with **MUSE-HANDOFF.md**.
