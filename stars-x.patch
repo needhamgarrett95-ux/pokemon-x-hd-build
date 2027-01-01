@@ -11,10 +11,10 @@ index 1662a67..6160beb 100644
  
 diff --git a/plugin/Includes/Gen6.hpp b/plugin/Includes/Gen6.hpp
 new file mode 100644
-index 0000000..0473361
+index 0000000..ca318a7
 --- /dev/null
 +++ b/plugin/Includes/Gen6.hpp
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,392 @@
 +#pragma once
 +
 +// Pokemon Alpha Sapphire and Pokemon X (cartridge versions; Target.hpp says which): where the game keeps what the HD menus show,
@@ -65,6 +65,7 @@ index 0000000..0473361
 +        // The game's own functions the menus call, on the game's thread (Gen6Main.cpp).
 +        static const u32 MenuSelect = 0x3D69A4;     // the open X menu, once a frame: starts the picked entry's app
 +        static const u32 MenuAsk = 0x19C4C0;        // the import it asks "was entry N picked?" (ldr pc, [pc, #-4]; target)
++        static const u32 MapCode = 0x42, RefMapCode = 0x3D78C8, RefMapCall = 0x3D7940;     // what it asks for the big map, which it starts itself
 +        // The field (GameManager +0x48): its X menu object, and 1 while the save screen stands in its place.
 +        static const u32 ManagerField = 0x48, FieldMenuObject = 0x174, FieldSaving = 0x17C;
 +        // GameData -> the holder of the X menu's event (at +0x18 there).
@@ -111,6 +112,9 @@ index 0000000..0473361
 +        static const u32 Language = 0x5AEFE1, TextSpeed = 0x5AEFE0;
 +        static const u32 PokeIconTable = 0x53EA98, PokeIconEgg = 0x3B0, ItemIconTable = 0x53DB74, ItemCount = 0x2CE;
 +        static const u32 MenuSelect = 0x3B9414, MenuAsk = 0x19ABBC;
++        // The Town Map used in the field (the registered key item): takes what it stands in, the heap's holder at +8 and what may
++        // be done there at +0x14, bit 5 the map. It starts the map the way the X menu starts its entries.
++        static const u32 MapOpen = 0x3B45DC, MapHolder = 0x08, MapAllowed = 0x14, MapBit = 0x20, MapUse = 0x18;
 +        static const u32 ManagerField = 0x48, FieldMenuObject = 0x16C, FieldSaving = 0x174, MenuEventHolder = 0x1D8;
 +        static const u32 MenuArrow = 0x68, LayoutDrawn = 0x05, LayoutScreen = 0xB4, MenuTableEnd = 0xF04, MenuCursor = 0x76;
 +        static const u32 PartySwap = 0x39E3FC, GetHeldItem = 0x4A16C8, SetHeldItem = 0x39D804, HealHp = 0x39DA08, SetStatus = 0x39D80C;
@@ -262,6 +266,7 @@ index 0000000..0473361
 +            Open,       // the game's own screen for `entry`
 +            Leave,      // close the X menu
 +            PokeNav,    // close the X menu and show the bottom screen
++            Map,        // the game's own map of the region
 +            Config,     // the game's option a (ConfigRow) becomes b
 +            Box,        // what is at place a goes to place b and the other way round (BoxPlace); item: box of a, box of b * 256
 +        } kind = None;
@@ -1315,7 +1320,7 @@ index 0000000..054f880
 +    { 0xFF4F86, 0xFF7A5C, 0xD8507E },
 +    { 0xFFE8F6, 0xFFEAE2, 0xFBE6EE },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..3b55c74 100644
+index 2fd9395..d228244 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1329,11 +1334,11 @@ index 2fd9395..3b55c74 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.4.0
++SAPPHIRE_VERSION ?= 0.4.1
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.2.0
++SAPPHIRE_VERSION ?= 0.2.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -2475,10 +2480,10 @@ index 0000000..7907a93
 +}
 diff --git a/plugin/Sources/Gen6Data.cpp b/plugin/Sources/Gen6Data.cpp
 new file mode 100644
-index 0000000..ccb3bbe
+index 0000000..a5f0629
 --- /dev/null
 +++ b/plugin/Sources/Gen6Data.cpp
-@@ -0,0 +1,925 @@
+@@ -0,0 +1,930 @@
 +#include "Gen6.hpp"
 +
 +#include <algorithm>
@@ -2530,6 +2535,11 @@ index 0000000..ccb3bbe
 +            { Addr::MonFrom, 0xE92D4070 }, { Addr::MonFrom + 4, 0xE1A05001 }, { Addr::PartyAdd, 0xE92D4070 }, { Addr::PartyAdd + 4, 0xE1A05000 },
 +            { Addr::PartyRemove, 0xE92D47F0 }, { Addr::PartyRemove + 4, 0xE3510006 }, { Addr::PartyReplace, 0xE92D41F0 }, { Addr::PartyReplace + 4, 0xE3510006 },
 +            { Addr::New, 0xE92D4070 }, { Addr::New + 4, 0xE1A05000 }, { Addr::HeapOf, 0xE3A00008 }, { Addr::HeapOf + 4, 0xE1A00000 },
++#if SD_GEN6 == 2
++            { Addr::MapOpen, 0xE92D4070 }, { Addr::MapOpen + 4, 0xE24DD010 }, { Addr::MapOpen + 0x10, 0xE3110020 }, { Addr::MapOpen + 0x68, 0xE3A01013 },
++#else
++            { Addr::RefMapCode, 0xE3A01042 }, { Addr::RefMapCall, 0xEB004E48 },
++#endif
 +            // The class tables' own references in the code that builds the save.
 +            { Addr::RefSaveData, Addr::VtSaveData }, { Addr::RefMyItem, Addr::VtMyItem }, { Addr::RefBox, Addr::VtBox }, { Addr::RefBoxPokemon, Addr::VtBoxPokemon },
 +            { Addr::RefMyStatus, Addr::VtMyStatus }, { Addr::RefMisc, Addr::VtMisc }, { Addr::RefPlayTime, Addr::VtPlayTime }, { Addr::RefZukan, Addr::VtZukan },
@@ -3503,10 +3513,10 @@ index 0000000..380e0bf
 +}
 diff --git a/plugin/Sources/Gen6Lang.cpp b/plugin/Sources/Gen6Lang.cpp
 new file mode 100644
-index 0000000..28925fb
+index 0000000..0d6df59
 --- /dev/null
 +++ b/plugin/Sources/Gen6Lang.cpp
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,42 @@
 +#include "Lang.hpp"
 +#include "Target.hpp"
 +
@@ -3524,11 +3534,6 @@ index 0000000..28925fb
 +        static const struct { const char *key, *text; } own[] =
 +        {
 +            { "xmenu.name.trainer_passport", "Trainer\nCard" }, { "xmenu.short.trainer_passport", "Card" }, { "xmenu.dock.trainer_passport", "Trainer Card" },
-+#if SD_GEN6 == 2     // the touch screen there is the Player Search System
-+            { "xmenu.name.map", "PSS" },
-+#else
-+            { "xmenu.name.map", "Pok\xC3\xA9Nav" },
-+#endif
 +            { "dex.name.alola", "National Pok\xC3\xA9" "dex" }, { "dex.island.alola", "National" },
 +        };
 +        for (const auto &o : own)
@@ -3556,10 +3561,10 @@ index 0000000..28925fb
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..1fe974a
+index 0000000..4c3f869
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1088 @@
+@@ -0,0 +1,1119 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -3833,6 +3838,36 @@ index 0000000..1fe974a
 +    }
 +#endif
 +
++    // The game's X menu with one entry picked, whatever its bottom screen shows.
++    static u32 PickFor(HookContext &hook, u32 menu, u32 manager, u32 code)
++    {
++        volatile u32 *const target = (volatile u32 *)(G::Addr::MenuAsk + 4);
++        const u32 real = *target;
++        s_wantCode = code;
++        s_asked = false;
++        *target = (u32)PickedInstead;
++        __sync_synchronize();
++        const u32 result = hook.OriginalFunction<u32>(menu, manager);
++        *target = real;
++        __sync_synchronize();
++        Finish(s_asked && result != 0, s_asked ? "the game's menu said no" : "the game's menu never asked");
++        return result;
++    }
++
++#if SD_GEN6 == 2
++    // X's menu has no map of its own, the Town Map is an item: used here the way the game uses it in the field. 1 is the
++    // menu's answer for "started".
++    static u32 StartMap(u32 manager)
++    {
++        u32 use[G::Addr::MapUse / 4] = {}, holder = 0;
++        if (!G::GameMemory(manager + 0x18, &holder, 4) || holder == 0) return 0;
++        use[G::Addr::MapHolder / 4] = holder;
++        use[G::Addr::MapAllowed / 4] = G::Addr::MapBit;
++        ((void (*)(u32 *))G::Addr::MapOpen)(use);
++        return 1;
++    }
++#endif
++
 +    static u32 MenuHook(u32 menu, u32 manager)
 +    {
 +        HookContext &hook = HookContext::GetCurrent();      // before anything of the game's runs
@@ -3849,6 +3884,17 @@ index 0000000..1fe974a
 +        }
 +        if (s_run >= SettledBeats && s_stage.load(std::memory_order_acquire) == Posted)
 +        {
++            if (s_order.kind == G::Order::Map)
++            {
++                s_run = 0;
++#if SD_GEN6 == 2
++                if (StartMap(manager) != 0) { Finish(true, ""); return 1; }
++                Finish(false, "no memory for the map");
++                return hook.OriginalFunction<u32>(menu, manager);
++#else
++                return PickFor(hook, menu, manager, G::Addr::MapCode);
++#endif
++            }
 +            if (s_order.kind == G::Order::Open)
 +            {
 +                // The way a player does it: the game's own cursor on the entry, and A. Its bottom screen then plays its part
@@ -3874,18 +3920,8 @@ index 0000000..1fe974a
 +                    Finish(false, "the game's menu didn't take A");
 +                    return hook.OriginalFunction<u32>(menu, manager);
 +                }
-+                volatile u32 *const target = (volatile u32 *)(G::Addr::MenuAsk + 4);
-+                const u32 real = *target;
-+                s_wantCode = (u32)s_order.entry + G::EntryCode;
-+                s_asked = false;
-+                *target = (u32)PickedInstead;
-+                __sync_synchronize();
-+                const u32 result = hook.OriginalFunction<u32>(menu, manager);
-+                *target = real;
-+                __sync_synchronize();
-+                Finish(s_asked && result != 0, s_asked ? "the game's menu said no" : "the game's menu never asked");
 +                s_run = 0;
-+                return result;
++                return PickFor(hook, menu, manager, (u32)s_order.entry + G::EntryCode);
 +            }
 +            if (RunOnOwnStack(PerformOrder, 0x6000) == 0) Finish(false, "no memory");
 +        }
@@ -4430,7 +4466,7 @@ index 0000000..1fe974a
 +            if (s_stage.load(std::memory_order_acquire) == Finished)
 +            {
 +                Log(std::string("order: ") + (s_orderOk ? "done" : s_orderWhy));
-+                const bool opened = s_order.kind == G::Order::Open;
++                const bool opened = s_order.kind == G::Order::Open || s_order.kind == G::Order::Map;
 +                Lock lock(s_lock);
 +                s_menu->Done(s_order, s_orderOk, now);
 +                if (opened && s_orderOk) { s_menu->Close(); s_flow.Launched(); }
@@ -4650,7 +4686,7 @@ index 0000000..1fe974a
 +}
 diff --git a/plugin/Sources/Gen6Menu.cpp b/plugin/Sources/Gen6Menu.cpp
 new file mode 100644
-index 0000000..033d666
+index 0000000..d3dcd9d
 --- /dev/null
 +++ b/plugin/Sources/Gen6Menu.cpp
 @@ -0,0 +1,1548 @@
@@ -5002,7 +5038,7 @@ index 0000000..033d666
 +        else if (name == "map")
 +        {
 +            Order o;
-+            o.kind = Order::PokeNav;
++            o.kind = Order::Map;
 +            return Ask(o);
 +        }
 +        return Order();
@@ -106392,7 +106428,7 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..9cf30ea
+index 0000000..205417e
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
 @@ -0,0 +1,146 @@
@@ -106405,7 +106441,7 @@ index 0000000..9cf30ea
 +
 +**State (2026-12-31): 0.2.1 runs on an iPhone in the Stars app: menus, saving, battle buttons. 0.3.1 (the battle's party, Bag
 +and questions, moving Pokemon in the PC Boxes, the settings menu with both looks, instant text, no arrow bar from the first
-+frame) and 0.4.0 (the region's own look) have not run on a device yet.** What has been checked, and how, is under "Checks".
++frame), 0.4.0 (the region's own look) and 0.4.1 (the Map button) have not run on a device yet.** What has been checked, and how, is under "Checks".
 +
 +## What it does
 +
@@ -106418,7 +106454,7 @@ index 0000000..9cf30ea
 +| Options | our settings (look, motion, button signs, HD battle, speed) and the game's own (text speed, battle effects, battle style); START opens the game's screen |
 +| Pokedex | the National list with seen / caught and types; A opens the game's own Pokedex |
 +| Trainer Card, Save | the game's own, in a window of the bottom screen |
-+| PokeNav | closes the menu and shows the bottom screen until B |
++| Map | the game's own big map of Hoenn, until B. The PokeNav is L + R, as anywhere in the field |
 +| Battle: FIGHT / BAG / POKEMON / RUN, the moves, Mega Evolution | HD buttons that show the game's own cursor; the game takes the D-pad, A and B itself. A tap or R (Mega) sets its cursor and presses A |
 +| Battle: party, Switch / Restore / Summary, Bag, an item on whom | Ultra Sun's panel; the game's own screens stay behind it and are led along |
 +| Battle: questions (yes or no, next Pokemon or run, forget a move) | HD answers in the game's own words |
@@ -106544,10 +106580,10 @@ index 0000000..9cf30ea
 +`names: in`. Then X; swap two Pokemon and swap them back; a Potion; Save. Keep a copy of the save first.
 diff --git a/plugin/docs/POKEMON-X.md b/plugin/docs/POKEMON-X.md
 new file mode 100644
-index 0000000..74d4b9e
+index 0000000..6688c2b
 --- /dev/null
 +++ b/plugin/docs/POKEMON-X.md
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,56 @@
 +# The Pokemon X build
 +
 +`make SD_GEN6=2` builds `stars-x.3gx`: the Alpha Sapphire build's menus (docs/ALPHA-SAPPHIRE.md says how everything works) over
@@ -106556,13 +106592,14 @@ index 0000000..74d4b9e
 +places that ask `SD_GEN6 == 2` or use `ByGame(...)` (`Target.hpp`).
 +
 +**State (2026-12-31): 0.1.0 starts on the device, its X menu and Options work; battles, Bag and PC untested there. 0.2.0 adds the
-+Lumiose City start below and Evening in Gold (docs/ALPHA-SAPPHIRE.md, "The region's own look"), neither run on a device yet.**
++Lumiose City start below and Evening in Gold (docs/ALPHA-SAPPHIRE.md, "The region's own look"), neither run on a device yet, nor
++has 0.2.1's Map button.**
 +
 +## What is different in X
 +
 +| | Alpha Sapphire | X |
 +|---|---|---|
-+| The touch screen in the field | PokeNav | Player Search System: the menu's entry is called PSS and shows that screen until B |
++| The touch screen in the field | PokeNav | Player Search System: L + R. The menu's Map is the Town Map, started the way the game starts it in the field |
 +| SaveData | MYITEM `0x2D4`, PlayTime `0x104C`, Misc `0x3418`, BOX `0x3550`, MyStatus `0x129A0`, Zukan `0x13648`, Config `0x14F68`, FieldMenu `0x16AB8`, BoxPokemon `0x2F798` | `0x2D4`, `0x1044`, `0x3410`, `0x3558`, `0x129A8`, `0x13650`, `0x14444`, `0x15F90`, `0x1EF38` |
 +| Bag | 108 places for TMs | 106, so Medicine `+0x96C` and Berries `+0xA6C` |
 +| Caught in the Pokedex | one map, `+0x0C` | that one, or the one at `+0x650` (species 1 to 649) |
@@ -106605,7 +106642,7 @@ index 0000000..74d4b9e
 +anything that only a running game shows.
 diff --git a/plugin/stars-sapphire.plgInfo b/plugin/stars-sapphire.plgInfo
 new file mode 100644
-index 0000000..28bed45
+index 0000000..fd63a23
 --- /dev/null
 +++ b/plugin/stars-sapphire.plgInfo
 @@ -0,0 +1,11 @@
@@ -106614,7 +106651,7 @@ index 0000000..28bed45
 +Version: # Plugin version
 +    Major: 0
 +    Minor: 4
-+    Revision: 0
++    Revision: 1
 +
 +Title: Stars menus for Alpha Sapphire
 +Summary: HD menus for Pokemon Alpha Sapphire on one screen
@@ -106622,7 +106659,7 @@ index 0000000..28bed45
 +MemorySize: 10MiB
 diff --git a/plugin/stars-x.plgInfo b/plugin/stars-x.plgInfo
 new file mode 100644
-index 0000000..2c664ad
+index 0000000..c354f9e
 --- /dev/null
 +++ b/plugin/stars-x.plgInfo
 @@ -0,0 +1,11 @@
@@ -106631,7 +106668,7 @@ index 0000000..2c664ad
 +Version: # Plugin version
 +    Major: 0
 +    Minor: 2
-+    Revision: 0
++    Revision: 1
 +
 +Title: Stars menus for Pokemon X
 +Summary: HD menus for Pokemon X on one screen
@@ -107058,10 +107095,10 @@ index 0000000..4df5f0c
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..342fb8e
+index 0000000..bc5c095
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,736 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -107073,6 +107110,7 @@ index 0000000..342fb8e
 +#include <fstream>
 +#include <iterator>
 +#include <map>
++#include "Lang.hpp"
 +#include "Gen6Battle.hpp"
 +#include "Gen6Menu.hpp"
 +#include "Gen6Speed.hpp"
@@ -107267,7 +107305,8 @@ index 0000000..342fb8e
 +    u64 now = 100000;
 +    const auto choose = [&](const char *name) { h.menu.Open(now, false); G::Order got; const UI::Rect r = XMenuCellRect(XMenuFind(name)); h.Draw(now); got = h.menu.Tap(r.x + r.w / 2, r.y + r.h / 2, now); return got; };
 +    CHECK(choose("trainer_passport").entry == G::Entry::Trainer && choose("options").entry == G::Entry::Options && choose("save").entry == G::Entry::Save);
-+    CHECK(choose("map").kind == G::Order::PokeNav);
++    CHECK(choose("map").kind == G::Order::Map);
++    CHECK(std::string(OneScreen::Lang::Get("xmenu.name.map", "Map")) == "Map");
 +    h.menu.Open(now, false);
 +    CHECK(h.menu.Press(K::B, now).kind == G::Order::Leave && h.menu.Waiting() && h.menu.Press(K::A, now).kind == G::Order::None);
 +    CHECK(choose("bag").kind == G::Order::None && h.menu.Now() == G::Page::Bag);
@@ -107798,7 +107837,7 @@ index 0000000..342fb8e
 +}
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..513ba52
+index 0000000..91667e4
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -107822,8 +107861,8 @@ index 0000000..513ba52
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.4.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.2.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.4.1", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.2.1", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

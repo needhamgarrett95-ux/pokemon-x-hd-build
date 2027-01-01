@@ -3,10 +3,12 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.2.0. It replaces 0.1.0 and 0.1.1.** 0.1.0 runs on Garrett's phone: the X menu and Options are
+**This is 0.2.1. It replaces 0.1.0, 0.1.1 and 0.2.0.** 0.1.0 runs on Garrett's phone: the X menu and Options are
 there; battles, the Bag and the PC haven't been tried yet. New since then:
 - a third look, **Evening in Gold**, next to Alola Edge and Honeycomb in Options (pictures and colours only);
 - saves made in Lumiose City should load (see below). Garrett needs this before he gets there.
+
+- a **Map** button in the HD menu: the game's own Town Map. It takes the place of the PSS button; the PSS is on L + R.
 
 All tests pass on a computer. **None of the new parts has been tried on a phone.**
 
@@ -42,7 +44,7 @@ installed the menus stay off, and nothing else happens.
 Coming from 0.1.0: pick the new `stars-x.starsmod` the same way. Don't delete the game or its save.
 
 **Saving in Lumiose City.** Garrett's copy is almost certainly the first version of Pokemon X, which has a bug of
-its own: a save made on Lumiose City's North or South Boulevard can hang while it loads. With 0.2.0 turned
+its own: a save made on Lumiose City's North or South Boulevard can hang while it loads. With 0.2.1 turned
 on, a save made anywhere in Lumiose City starts the way walking into the place does, which is meant to
 avoid it. **Until Test 5 has passed, only save inside a building there.** With the mod turned off the bug is
 back. Don't install the game update instead: the menus need the game without one.
@@ -78,18 +80,18 @@ You should stand where you saved, and be able to walk.
 |---|---|
 | X | HD menu |
 | Y in the menu | Save |
-| PSS in the menu | shows the Player Search System until you press B |
+| Map in the menu | the game's own Town Map, B closes it |
 | A in PC Boxes | pick up, put down. X is the summary, B puts it back |
 | START in Pokemon, Bag or Pokedex | the game's own version of that screen |
-| L + R | the game's bottom screen by hand: off, corner, large. In a battle: HD off or on |
+| L + R | the game's bottom screen (the PSS) by hand: off, corner, large. In a battle: HD off or on |
 | C-stick, then ZL | move the pointer on that bottom screen, then tap |
 
 ## What is HD and what isn't
 
-The same as in Alpha Sapphire 0.4.0. HD: the X menu, Pokemon, Bag, PC Boxes, the Pokedex list, Options
+The same as in Alpha Sapphire 0.4.1. HD: the X menu, Pokemon, Bag, PC Boxes, the Pokedex list, Options
 with all three looks, and in battle the buttons, moves, Mega Evolution, party, Bag and questions.
 Still the game's own screen: targets in double battles, which move to forget, Trainer Card, Save,
-shops, text boxes, the keyboard, the Town Map, clothes and hair, Pokemon-Amie, Super Training and
+shops, text boxes, the keyboard, the Town Map (opened from the HD menu), clothes and hair, Pokemon-Amie, Super Training and
 everything online. Triple and rotation battles show the moves in the game's own screen.
 
 ## Send back
