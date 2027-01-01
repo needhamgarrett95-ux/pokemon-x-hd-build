@@ -12,6 +12,16 @@ Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your o
 
 Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
 
+
+## Screenshots
+
+![X menu](docs/screenshots/x-menu.jpg)
+![Party](docs/screenshots/party.jpg)
+![Battle](docs/screenshots/battle.jpg)
+![Bag](docs/screenshots/bag.jpg)
+![PC Boxes](docs/screenshots/pc-boxes.jpg)
+![Pokedex](docs/screenshots/pokedex.jpg)
+
 ---
 
 A patch for [Stars Deluxe](https://github.com/bigslayerrr/stars-deluxe) (GPL-3.0) and the
