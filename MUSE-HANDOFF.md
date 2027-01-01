@@ -3,14 +3,18 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.2.1. It replaces 0.1.0, 0.1.1 and 0.2.0.** 0.1.0 runs on Garrett's phone: the X menu and Options are
-there; battles, the Bag and the PC haven't been tried yet. New since then:
-- a third look, **Evening in Gold**, next to Alola Edge and Honeycomb in Options (pictures and colours only);
-- saves made in Lumiose City should load (see below). Garrett needs this before he gets there.
+**This is 0.3.1, a test build. Branch only: no release, nothing posted.** It holds everything before it.
 
-- a **Map** button in the HD menu: the game's own Town Map. It takes the place of the PSS button; the PSS is on L + R.
+- **New theme, Prism Gold**, in place of the last one: every screen, the left panels too. Decorations stand exactly where Alola Edge's flowers stand, switches have a gem, and pictures on the battle buttons stay inside the button.
+- **EV / IV viewer**: Pokemon, Summary, Stats, then **X** (or tap its sign): every IV and EV with a bar, the totals, and how many EVs are left. X goes back. It reads only, it changes nothing.
+- **Easier taps**: a tap just beside a small button (A, B, L, R, pockets, tabs, rows, the PC's arrows) counts for the nearest one.
+- Pictures, colours and taps only. Saving, items, the PC and the battles' code are as before.
 
-All tests pass on a computer. **None of the new parts has been tried on a phone.**
+**Bart: push this kit to a branch called `test-0.3.1`, not to main.** The build starts by itself. Give Garrett the `.starsmod` from the finished run.
+
+All tests pass on a computer. **Not run on a phone yet.**
+
+**Garrett's test:** X, Options, Battle/UI Style, pick **Prism Gold**. Open Pokemon, a Summary, Bag, PC Boxes, Pokedex and one easy wild battle. In a Summary go to Stats and press X. Any empty spot or missing picture: go back to Alola Edge and send a screenshot.
 
 ## Muse: build it
 
@@ -58,7 +62,7 @@ Pokemon's pictures should look right. Open everything once. Then save with **Y**
 **STOP.** Close the game and open it again. Did the save load? Are the pictures and names right?
 If not, send the log and wait.
 
-**The new look:** X, **Options**, first line, **Battle/UI Style**: go on to **Evening in Gold**. Open Pokemon, Bag
+**The new look:** X, **Options**, first line, **Battle/UI Style**: go on to **Prism Gold**. Open Pokemon, Bag
 and the X menu once. If it shows empty spots or missing pictures, go back to Alola Edge, send a
 screenshot and keep playing.
 
