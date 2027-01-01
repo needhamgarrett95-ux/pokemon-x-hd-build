@@ -11,10 +11,10 @@ index 1662a67..6160beb 100644
  
 diff --git a/plugin/Includes/Gen6.hpp b/plugin/Includes/Gen6.hpp
 new file mode 100644
-index 0000000..f44a872
+index 0000000..0473361
 --- /dev/null
 +++ b/plugin/Includes/Gen6.hpp
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,387 @@
 +#pragma once
 +
 +// Pokemon Alpha Sapphire and Pokemon X (cartridge versions; Target.hpp says which): where the game keeps what the HD menus show,
@@ -122,6 +122,10 @@ index 0000000..f44a872
 +                         RefGameManager = 0x106F08;
 +        static const u32 PocketAt[5] = { 0x004, 0x96C, 0x7C4, 0xA6C, 0x644 }, PocketPlaces[5] = { 400, 64, 106, 72, 96 };
 +        static const u32 DexCaughtOld = 0x650;
++        // Continuing a save: EventGameStart::EventContinue's first step, GameData's place to start at and the one for a fresh
++        // start, the save's sign for the latter, and the zone table (one record a zone, place name line as in DataZone's).
++        static const u32 ContinueSetup = 0x3B7F9C, PlaceSaved = 0x40, PlaceFresh = 0xB0, PlaceSize = 0x38, SaveSituation = 0xEE8, SituationFresh = 0x152;
++        static const u32 ZoneTable = 0x5AE650, ZoneRecord = 0x38, Zones = 0x168, LineLumiose = 22;
 +    }
 +#endif
 +
@@ -135,6 +139,21 @@ index 0000000..f44a872
 +        bool ok = false;        // a save is loaded and every class table checked out
 +    };
 +    Where Locate(const MemRead &read);
++
++#if SD_GEN6 == 2
++    // Pokemon X before its update 1.1: a save made on Lumiose City's boulevards hangs while it loads. The game has two ways
++    // to start a save: with everybody where the save has them (the one that hangs there), and like walking into the place
++    // (after the Champion). This asks for the second one in Lumiose City, at the saved spot.
++    struct LumioseStart
++    {
++        bool read = false, apply = false;
++        u16 zone = 0, line = 0;
++        u8 kind = 0;
++        u32 fresh = 0, sign = 0;        // where the place goes, and the save's sign
++        u8 place[Addr::PlaceSize] = {};
++    };
++    LumioseStart ReadLumioseStart(const MemRead &read, u32 manager);
++#endif
 +
 +    // --- The X menu ---
 +
@@ -1163,7 +1182,7 @@ index 0000000..82f3fe4
 +    template <typename T> constexpr T ByGame(T usum, T sapphire, T x) { return SD_GEN6 == 2 ? x : SD_GEN6 ? sapphire : usum; }
 +}
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..102ae91 100644
+index 2fd9395..f3cf470 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1181,7 +1200,7 @@ index 2fd9395..102ae91 100644
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.1.0
++SAPPHIRE_VERSION ?= 0.1.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -2321,10 +2340,10 @@ index 0000000..2bd427b
 +}
 diff --git a/plugin/Sources/Gen6Data.cpp b/plugin/Sources/Gen6Data.cpp
 new file mode 100644
-index 0000000..6698888
+index 0000000..ccb3bbe
 --- /dev/null
 +++ b/plugin/Sources/Gen6Data.cpp
-@@ -0,0 +1,902 @@
+@@ -0,0 +1,925 @@
 +#include "Gen6.hpp"
 +
 +#include <algorithm>
@@ -2409,6 +2428,29 @@ index 0000000..6698888
 +        at.ok = true;
 +        return at;
 +    }
++
++#if SD_GEN6 == 2
++    LumioseStart ReadLumioseStart(const MemRead &read, u32 manager)
++    {
++        LumioseStart s;
++        u32 data = 0, save = 0, vt = 0, zones = 0;
++        u8 sign = 0, line[2];
++        if (!Word(read, manager + Addr::ManagerData, data) || !Word(read, data + Addr::DataSave, save) || !Word(read, save, vt) || vt != Addr::VtSaveData
++            || !read(data + Addr::PlaceSaved, s.place, Addr::PlaceSize) || !read(save + Addr::SaveSituation + Addr::SituationFresh, &sign, 1)
++            || !Word(read, Addr::ZoneTable, zones))
++            return s;
++        s.kind = s.place[0];
++        s.zone = Get16(s.place + 2);
++        if (s.zone >= Addr::Zones || !read(zones + s.zone * Addr::ZoneRecord + 0x1C, line, 2)) return s;
++        s.read = true;
++        s.line = Get16(line) & 0x3FF;
++        s.fresh = data + Addr::PlaceFresh;
++        s.sign = save + Addr::SaveSituation + Addr::SituationFresh;
++        s.place[0] = 2;                 // a spot, not one of the zone's doors
++        s.apply = sign == 0 && s.line == Addr::LineLumiose;     // a sign that is there already is the game's own
++        return s;
++    }
++#endif
 +
 +    // --- The X menu ---
 +
@@ -3379,10 +3421,10 @@ index 0000000..28925fb
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..e80f9ea
+index 0000000..1fe974a
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1044 @@
+@@ -0,0 +1,1088 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -3617,6 +3659,44 @@ index 0000000..e80f9ea
 +            && G::GameMemory(work + G::Addr::LayoutDrawn, &drawn, 1) && drawn == 1)
 +            *(volatile u8 *)(work + G::Addr::LayoutDrawn) = 0;
 +    }
++
++#if SD_GEN6 == 2
++    // Gen6.hpp, LumioseStart. Nothing in the save file changes: the game takes the sign back itself once the place is up.
++    static Hook s_continueHook;
++    static std::atomic<u32> s_continued{ 0 };       // zone, place name line and what was done, for the log
++    static u32 ContinueHook(u32 event, u32 manager)
++    {
++        HookContext &hook = HookContext::GetCurrent();
++        const G::LumioseStart start = G::ReadLumioseStart(G::GameMemory, manager);
++        if (start.apply)
++        {
++            std::memcpy((void *)start.fresh, start.place, G::Addr::PlaceSize);
++            *(volatile u8 *)start.sign = 1;
++        }
++        s_continued.store(0x80000000u | (start.read ? 0x40000000u : 0) | (start.apply ? 0x20000000u : 0) | ((u32)(start.kind & 15) << 24)
++                          | ((u32)(start.line & 0x3FF) << 12) | (start.zone & 0xFFF), std::memory_order_relaxed);
++        return hook.OriginalFunction<u32>(event, manager);
++    }
++    static void ContinueLog(void)
++    {
++        const u32 seen = s_continued.exchange(0, std::memory_order_relaxed);
++        if (seen == 0) return;
++        Log((seen & 0x40000000u) == 0 ? std::string("save loaded: its place can't be read, started the game's way")
++            : Utils::Format("save loaded: zone %lu, place name %lu, kind %lu: %s", seen & 0xFFF, (seen >> 12) & 0x3FF, (seen >> 24) & 15,
++                            (seen & 0x20000000u) != 0 ? "Lumiose City, started afresh" : "the game's way"));
++    }
++    static void StartContinue(void)
++    {
++        u32 words[2] = {};
++        if (!G::GameMemory(G::Addr::ContinueSetup, words, 8) || words[0] != 0xE92D47F0 || words[1] != 0xE1A04000)
++        {
++            Log("the save start's code differs: Lumiose City's saves load the game's way");
++            return;
++        }
++        s_continueHook.InitializeForMitm(G::Addr::ContinueSetup, (u32)ContinueHook);
++        Log(Utils::Format("save start hook: %d", (int)s_continueHook.Enable()));
++    }
++#endif
 +
 +    static u32 MenuHook(u32 menu, u32 manager)
 +    {
@@ -4281,6 +4361,9 @@ index 0000000..e80f9ea
 +        if (in.scene == "DllBattle" && s_sceneAt != 0 && Process::Read32(s_sceneAt, table) && ((table - G::Battle::VtMainProc) & 0xFFF) == 0) battle = table - G::Battle::VtMainProc;
 +        const std::string speed = G::SpeedFrame(battle);
 +        if (!speed.empty()) Log(speed);
++#if SD_GEN6 == 2
++        ContinueLog();
++#endif
 +        WriteIni();
 +
 +        if (++s_logAge >= 240) { s_logAge = 0; WriteLog(false); }
@@ -4398,6 +4481,9 @@ index 0000000..e80f9ea
 +
 +        StartPanel(PanelMode::Off, s_game->offsets.gxDisplayTransfer.address, s_game->offsets.gxTextureCopy.address);
 +        Log(UI::StartGpuQuad(s_game->offsets.gxDisplayTransfer.address));
++#if SD_GEN6 == 2
++        StartContinue();        // early: before the title screen's Continue can be pressed
++#endif
 +        report.clear();
 +        StartCursor(s_game->offsets.hidTouchRead.address, report);
 +        Log(report);
@@ -7159,10 +7245,10 @@ index 0000000..42af0d5
 +`names: in`. Then X; swap two Pokemon and swap them back; a Potion; Save. Keep a copy of the save first.
 diff --git a/plugin/docs/POKEMON-X.md b/plugin/docs/POKEMON-X.md
 new file mode 100644
-index 0000000..f1c871b
+index 0000000..49c34f2
 --- /dev/null
 +++ b/plugin/docs/POKEMON-X.md
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,55 @@
 +# The Pokemon X build
 +
 +`make SD_GEN6=2` builds `stars-x.3gx`: the Alpha Sapphire build's menus (docs/ALPHA-SAPPHIRE.md says how everything works) over
@@ -7170,7 +7256,8 @@ index 0000000..f1c871b
 +game's own numbers, side by side in `Gen6.hpp` (`Addr`), `Gen6Battle.hpp` (`Battle`), `Gen6Speed.hpp`, `Game.cpp`, and a few
 +places that ask `SD_GEN6 == 2` or use `ByGame(...)` (`Target.hpp`).
 +
-+**State (2026-12-31): 0.1.0 has not run on a device yet.**
++**State (2026-12-31): 0.1.0 starts on the device, its X menu and Options work; battles, Bag and PC untested there. 0.1.1 adds the
++Lumiose City start below, not run on a device yet.**
 +
 +## What is different in X
 +
@@ -7188,6 +7275,19 @@ index 0000000..f1c871b
 +
 +Every screen of the battle keeps its own layout, and the order of its buttons, as in Alpha Sapphire.
 +
++## Saves in Lumiose City
++
++The owner's cartridge has the save bug that update 1.1 fixed: a save made on the boulevards can hang while it loads (this copy
++also lacks the moves step `RandomTradeProcSave` got in 1.2). `EventGameStart::EventContinue` (`0x3B7F9C`) has two ways to start:
++
++- the usual one: the place at GameData `+0x40`, with every moving model as the save has it;
++- with the sign at Situation `+0x152` set: the place at GameData `+0xB0`, through the map change (`0x3C8014`), which clears the
++  moving models first and sets the zone's own up again. The game uses it after the Champion.
++
++`ContinueHook` copies the first place to the second and sets the sign when the zone's place name is line 22 (Lumiose City). The
++game takes the sign back itself once the place is up. Nothing is written to the save file. The log says what was done.
++Why the usual way hangs isn't known for certain; reports tie it to the taxis.
++
 +## Checks
 +
 +`make -C tests gen6x`: the whole Alpha Sapphire suite with X's numbers, on a made-up save and RomFS in X's layout. Besides that, on
@@ -7199,7 +7299,8 @@ index 0000000..f1c871b
 +- 1,600 random orders (swap, give, take, medicine) and 400 PC moves through the game's real functions: nothing lost or doubled,
 +  no other Pokemon touched, checksums right;
 +- all 105 TMs against the game's own lookup;
-+- a forced choice of each of the six menu entries starts exactly one of the game's events.
++- a forced choice of each of the six menu entries starts exactly one of the game's events;
++- the Lumiose start: 200 random saves through the game's own continue and map change steps, with and without it.
 +
 +Not checked anywhere yet: how the game's own pictures come out (X's box and item icons are read as Alpha Sapphire's are), and
 +anything that only a running game shows.
@@ -7658,10 +7759,10 @@ index 0000000..4df5f0c
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..b030182
+index 0000000..c6f4964
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,685 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -7783,6 +7884,32 @@ index 0000000..b030182
 +    CHECK(h.text.Of(479, 1).types[1] == 9 && h.text.Of(479, 0).types[1] != 9);      // a form's own entry
 +    CHECK(G::CheckCode(read) != 0);                                                   // no game code here: the plugin would stay out
 +    CHECK(G::TmMove(328) == 468 && G::TmMove(422) == 57 && G::TmMove(694) == 590 && G::TmMove(737) == (SD_GEN6 == 2 ? 0 : 291) && G::TmMove(619) == (SD_GEN6 == 2 ? 249 : 290) && G::TmMove(425) == (SD_GEN6 == 2 ? 0 : G::TmMove(425)) && G::TmMove(17) == 0);
++#if SD_GEN6 == 2
++    {   // Lumiose City's save bug: a save there is started afresh, at the saved spot; every other save the game's way.
++        std::map<u32, u8> mem;
++        const auto put = [&mem](u32 at, const void *src, u32 n) { for (u32 i = 0; i < n; i++) mem[at + i] = ((const u8 *)src)[i]; };
++        const auto word = [&put](u32 at, u32 v) { put(at, &v, 4); };
++        const G::MemRead look = [&mem](u32 at, void *dst, u32 n) { for (u32 i = 0; i < n; i++) { const auto f = mem.find(at + i); if (f == mem.end()) return false; ((u8 *)dst)[i] = f->second; } return true; };
++        const u32 manager = 0x08000000, data = 0x08001000, save = 0x08010000, zones = 0x08100000, sign = save + 0xEE8 + 0x152;
++        word(manager + 0x1C, data); word(data, save); word(save, G::Addr::VtSaveData); word(G::Addr::ZoneTable, zones); mem[sign] = 0;
++        for (u32 z = 0; z < 0x168; z++) { const u16 line = (u16)((z >= 100 && z < 130 ? 22 : z == 130 ? 24 : 20) | 0xFC00); put(zones + z * 0x38 + 0x1C, &line, 2); }
++        int fresh = 0;
++        for (u32 z = 0; z < 0x170; z++)
++        {
++            u8 place[0x38]; for (u32 i = 0; i < 0x38; i++) place[i] = (u8)(i * 7 + z); place[0] = z & 1 ? 2 : 0; place[2] = (u8)z; place[3] = (u8)(z >> 8);
++            put(data + 0x40, place, 0x38);
++            const G::LumioseStart s = G::ReadLumioseStart(look, manager);
++            CHECK(s.read == (z < 0x168) && s.apply == (z >= 100 && z < 130));
++            if (!s.apply) continue;
++            fresh++; place[0] = 2;
++            CHECK(s.zone == z && s.line == 22 && s.fresh == data + 0xB0 && s.sign == sign && std::memcmp(s.place, place, 0x38) == 0);
++            mem[sign] = 1; CHECK(!G::ReadLumioseStart(look, manager).apply); mem[sign] = 0;      // the game's own fresh start stays as it is
++        }
++        CHECK(fresh == 30);
++        word(G::Addr::ZoneTable, 0); CHECK(!G::ReadLumioseStart(look, manager).apply); word(G::Addr::ZoneTable, zones);
++        word(save, 0x1234); CHECK(!G::ReadLumioseStart(look, manager).apply); CHECK(!G::ReadLumioseStart(look, 0x09000000).apply);
++    }
++#endif
 +    CHECK(G::LevelAt(3, 117360) == 50 && G::LevelAt(0, 0) == 1 && G::LevelAt(5, 1250000) == 100);
 +    { Pk7 m; m.species = 260; m.nature = 3; const u8 b[6] = { 100, 110, 90, 85, 90, 60 }; u16 s[6]; for (u8 &i : m.ivs) i = 31; G::StatsOf(b, m, 100, s); CHECK(s[0] == 341 && s[1] == 281 && s[3] == 185); }
 +

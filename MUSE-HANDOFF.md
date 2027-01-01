@@ -3,10 +3,15 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**State of 0.1.0:** built from Alpha Sapphire 0.3.1. Everything that touches the save was run
-against Pokemon X's own code on a computer, with no errors. **It has never run on a phone.**
+**This is 0.1.1. It replaces 0.1.0.** 0.1.0 starts on Garrett's phone and its X menu and Options are there;
+battles, the Bag and the PC haven't been tried yet. New in 0.1.1: saves made in Lumiose City should load
+(see below). Nothing else changed. The fix was run against Pokemon X's own code on a computer, with no
+errors. **It hasn't been tried on a phone.** Garrett needs 0.1.1 before he gets to Lumiose City.
 
 ## Muse: build it
+
+**If 0.1.0 is already built:** use the same repo. Replace `stars-x.patch` with the one from this kit,
+commit, push, and go on with step 3.
 
 1. Make a **new private repo**, for example `pokemon-x-hd`. Don't put this in the Alpha Sapphire repo.
 2. Put everything from this kit in it, including the hidden `.github` folder. Commit and push.
@@ -32,11 +37,13 @@ installed the menus stay off, and nothing else happens.
 3. Save `stars-x.starsmod` to the Files app. In Stars: **Mods**, **+**, pick the file, turn it on.
 4. Start the game.
 
-**Saving in Lumiose City:** the first version of Pokemon X had a bug of its own: a save made on Lumiose
-City's North or South Boulevard could not be loaded again. Nintendo fixed it in version 1.1. Your copy
-is a later cartridge, so it may have the fix. To check, press **L + R** at the title screen: the version
-number is in the lower right corner of the bottom screen. If it says 1.0, never save on those two
-boulevards. Don't install the update instead: the menus need the game without one.
+Coming from 0.1.0: pick the new `stars-x.starsmod` the same way. Don't delete the game or its save.
+
+**Saving in Lumiose City.** Garrett's copy is almost certainly the first version of Pokemon X, which has a bug of
+its own: a save made on Lumiose City's North or South Boulevard can hang while it loads. With 0.1.1 turned
+on, a save made anywhere in Lumiose City starts the way walking into the place does, which is meant to
+avoid it. **Until Test 5 has passed, only save inside a building there.** With the mod turned off the bug is
+back. Don't install the game update instead: the menus need the game without one.
 
 **Test 1: the start.** At the beginning only the bottom screen in the corner may show. If you can't
 see what to touch, press **L + R** to make it bigger.
@@ -54,6 +61,12 @@ that battle. Send the log.
 
 **Test 4, once you have the PC:** move a Pokemon you don't mind losing, save, close, open again.
 **STOP** if anybody is missing or there twice: go back to your copied save.
+
+**Test 5, the first time you are in Lumiose City:** save inside the Pokemon Center, close the game and
+**copy that save first**. Then walk out on South Boulevard, save there, close the game and open it again.
+You should stand where you saved, and be able to walk.
+**STOP** if it hangs: go back to the copied save and send the log. The line to look for starts with
+`save loaded: zone`.
 
 | Button | What it does |
 |---|---|
@@ -75,6 +88,6 @@ everything online. Triple and rotation battles show the moves in the game's own 
 
 ## Send back
 
-- `stars-x.log` from the top of the emulator's SD folder. Good lines are `X menu hook: 0` and
-  `gen6: names loaded`.
+- `stars-x.log` from the top of the emulator's SD folder. Good lines are `X menu hook: 0`,
+  `save start hook: 0` and `gen6: names loaded`.
 - A screenshot of the X menu, the Bag and a battle.
