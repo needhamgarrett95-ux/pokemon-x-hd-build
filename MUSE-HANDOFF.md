@@ -3,18 +3,17 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.14.2, a test build. Branch only: no release, nothing posted.** Fixes after Garrett's recordings of the last build:
+**This is 0.14.3, a test build. Branch only: no release, nothing posted.** After Garrett's recording of the last build:
 
-- **Intro:** the game's opening film made the mod stand still, so it could neither cover nor skip it. The sky now runs on a clock of its own and skips the film as soon as it can be skipped. It may also cover part of the first black seconds.
-- **The game's logo:** the mod sent the title to its very end, which fades to black. It leaves the title alone now and opens the sky over it while it runs.
-- **Map:** the land, the pointer and your pin were drawn 290 pixels too low, so mostly sea was to be seen. They are read the way the game itself does now.
+- **Title:** the game's own logo is gone from it, at his wish. The title is always the project's own page now, and "Press Start" comes as soon as the game takes it. The pictures for the old version are removed.
+- **Intro:** the mod was waiting five seconds before it did anything (the plugin framework's default), and the intro had begun by then. It now starts after a quarter of a second, puts the sky up first and loads the rest later. The skip button press is also sent properly while the intro runs.
 
-**Bart:** push this kit to a new branch called `test-0.14.2`, not to main. All changes are inside the patch.
+**Bart:** push this kit to a new branch called `test-0.14.3`, not to main. All changes are inside the patch.
 
-All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone yet.**
+All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone yet.** The earlier start is the part to watch: if the game doesn't start at all, go back to the last build and send the log.
 
 **Garrett's test:**
-1. Record the start, without touching anything until "Press Start" has stood for ten seconds.
+1. Record the start from tapping the game, without touching anything until "Press Start" has stood for ten seconds.
 2. START, Continue, load the save.
 3. Map: the pointer and your pin are there, it moves, Y zooms in and out, B closes.
 
