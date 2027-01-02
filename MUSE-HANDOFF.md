@@ -3,25 +3,17 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.5.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it (theme Prism Gold, EV / IV viewer, field panel) and adds:
+**This is 0.5.1, a test build. Branch only: no release, nothing posted.** One fix over the text box build:
 
-- **Text boxes in HD**: what people say while you walk, in the game's theme, typed at the game's own speed.
-- **Choices in HD**: Yes / No and the other lists people give you. D-pad and A as always, or tap the answer. A tap anywhere goes on with the text.
-- Options, Display, **Text Boxes**: HD, or Game for the game's own.
-- **Fixed: the bottom screen no longer covers Continue** after the title screen. L + R still brings it up if you want it.
+- **The game's old text box no longer shows behind the HD one**, with its tail and its red arrow. The same for the old Yes / No list.
 
-**Bart:** push this kit to a new branch called `test-0.5.0`, not to main. The build before it stays as it is: it is the one for the release.
+**Bart:** push this kit to a new branch called `test-0.5.1`, not to main. It takes the place of the text box build before it.
 
-All tests pass on a computer and the code compiles for the 3DS. The text reader gives the same as the game's own code on 128,941 frames. **Not run on a phone yet.**
+All tests pass on a computer, and the games' own draw code, run in an emulator, skips the hidden boxes. **Not run on a phone yet.**
 
-**Garrett's test, save copied first:**
-1. Start the game: nothing covers Continue.
-2. Talk to somebody with a long text, and read a sign.
-3. Talk to the nurse in a Pokemon Center: the question, then Yes and No, once with the D-pad and once with a tap.
-4. Buy something in a shop (the shop itself is still the game's).
-5. After each one: you can walk, and the gem is back.
+**Garrett's test, save copied first:** talk to somebody, talk to the nurse and answer once, read a sign. One box each time, and the gem back after it. Then Options, Display, Text Boxes, Game: the old box is back alone. Set it to HD again.
 
-If a text is missing, stuck or there twice: Options, Display, Text Boxes, Game. Then send a screenshot and `stars-x.log`.
+Still the game's own: battle text and the level-up stats, and the PC in the Pokemon Center. They come next.
 
 ## Muse: build it
 
