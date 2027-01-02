@@ -3,20 +3,24 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.14.6, a test build. Branch only: no release, nothing posted.** After Garrett's recording of 0.16.5 / 0.14.5 (both start again):
+**This is 0.15.0, a test build. Branch only: no release, nothing posted.** After the public betas 0.16.6 / 0.14.6:
 
-- **Map:** the game's old map screen still flashed for about 0.2 seconds. Our map page now comes up the moment Map is picked in our menu, and a thread of the mod keeps it there while the game loads.
-- **Alpha Sapphire, START:** the title could hang after START. The likely cause: we ended the opening film in its first frames, before its music had begun, and the title then waited for that music to end. The film now runs three seconds behind our title before it is skipped. Should the title still wait for more than four seconds, the mod moves it on.
-- The log now names every step of the title after START ("title: step ...").
+- **Throwback, a hidden theme:** a fourth HD look, different in each game. Alpha Sapphire: brushed metal, teal enamel, an orange wire and a big dial. Pokemon X: chrome, dark green glass and ruled satin. Red corner marks show what is chosen. It is not in the list until it is found: in our **Options**, press **X, Y, X, Y**. It is put on at once, and stays in Battle/UI Style from then on (`throwback = on` in `stars-x.ini`).
+- **Every theme, everywhere:** the save card, the map and Fly, the Hall of Fame and the panel while walking had no look of their own in Honeycomb. They have now. Honeycomb also has the EV / IV page (X on the Summary's Stats page).
+- Prism Gold, Alola Edge and Classic look as before.
+- The app is about 3 to 5 MB larger: the new pictures.
 
-**Bart:** push this kit to a new branch called `test-0.14.6`, not to main. All changes are inside the patch.
+**Bart:** push this kit to a new branch called `test-0.15.0`, not to main. All changes are inside the patch. **Don't write the buttons into the README, the roadmap or a post:** it is a surprise.
 
 All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. Start the game, press START as soon as it says so, Continue, load the save. Alpha Sapphire: three times.
-2. Open and close the map three times.
-3. Alpha Sapphire: if it hangs again, wait ten seconds, close the game and send `stars-x.log`.
+1. X menu, Options: Battle/UI Style has four looks. Press X, Y, X, Y: Throwback is on.
+2. Look at the menu, Party, Bag, PC, map, save and a battle in it.
+3. Close the game and start it again: Throwback is still there.
+4. Honeycomb: the save card, the map, and X on the Stats page.
+If something looks wrong, send a screenshot and `stars-x.log`.
+
 
 ## Muse: build it
 
