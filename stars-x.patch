@@ -1516,10 +1516,10 @@ index 0000000..9a0660b
 +}
 diff --git a/plugin/Includes/Gen6Save.hpp b/plugin/Includes/Gen6Save.hpp
 new file mode 100644
-index 0000000..969aab2
+index 0000000..1ddafc0
 --- /dev/null
 +++ b/plugin/Includes/Gen6Save.hpp
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,73 @@
 +#pragma once
 +
 +// The save screen (DllReport.cro: the X menu's Save, and wherever else the game asks to save) in HD. It lives on the bottom
@@ -1548,16 +1548,18 @@ index 0000000..969aab2
 +        static const u32 HeapsGone = 0x347CB0, VtAnswers = 0x5970E0;
 +#endif
 +        static const u32 HeapsCode[3] = { 0xE92D4070, 0xE1A04000, 0xE5D00014 };
-+        // The answers' list: columns, rows, its rows (0x1C each: there, its words), the cursor.
-+        static const u32 Columns = 0x14, Rows = 0x18, Cells = 0x20, Cursor = 0x2C, Cell = 0x1C, CellOn = 0x10, CellText = 0x14;
-+        // Panes: the message's window, the last of them, and the words on the card.
-+        static const u32 Window = 0x55, All = 0x5C, Place = 0x28, LastTime = 0x3C;
++        // The answers' list: how many one below the other, how many such columns (2 and 1 for Yes / No), its cells (0x1C each:
++        // there, its words), the cursor.
++        static const u32 Down = 0x14, Across = 0x18, Cells = 0x20, Cursor = 0x2C, Cell = 0x1C, CellOn = 0x10, CellText = 0x14;
++        // Panes: the message's window, how many there are at least, and the words on the card.
++        static const u32 Window = 0x55, All = 0x56, Place = 0x28, LastTime = 0x3C;
 +    }
 +
 +    struct SaveSeen
 +    {
 +        struct Row { std::string name, value; bool operator==(const Row &o) const { return name == o.name && value == o.value; } };
 +        bool up = false;
++        const char *why = "";           // not up: what couldn't be read, for the log
 +        std::string place, when;
 +        std::vector<Row> rows;          // Badges, Pokedex, play time, last saved: what the game shows of them
 +        TalkSeen talk;
@@ -1636,7 +1638,7 @@ index 0000000..0ff7e4d
 +}
 diff --git a/plugin/Includes/Gen6Start.hpp b/plugin/Includes/Gen6Start.hpp
 new file mode 100644
-index 0000000..ecf7d69
+index 0000000..3af0786
 --- /dev/null
 +++ b/plugin/Includes/Gen6Start.hpp
 @@ -0,0 +1,77 @@
@@ -1691,7 +1693,7 @@ index 0000000..ecf7d69
 +        PcSeen::Pane window;            // the game's message, and where it has it
 +        u32 answers = 0;                // the work behind the picture of its Yes / No (Addr::LayoutScreen)
 +    };
-+    namespace StartAt { static const u32 Answers = 0x60, Window = 0x6A - Less / 3, AskAll = 0x70 - Less / 3; }
++    namespace StartAt { static const u32 Answers = 0x60, Window = 0x6A - Less / 3, AskAll = 0x6B - Less / 3; }
 +    bool ReadAsk(const MemRead &read, u32 scene, AskSeen &out, u16 *text);
 +
 +    class Start
@@ -2245,7 +2247,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..2158002 100644
+index 2fd9395..9b06fd1 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2259,11 +2261,11 @@ index 2fd9395..2158002 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.13.1
++SAPPHIRE_VERSION ?= 0.13.2
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.11.1
++SAPPHIRE_VERSION ?= 0.11.2
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -5710,7 +5712,7 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..882a79a
+index 0000000..dbdf139
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
 @@ -0,0 +1,1865 @@
@@ -7068,7 +7070,7 @@ index 0000000..882a79a
 +        {
 +            // Coming up, or through: a moment without it. In the X menu's place for longer: the window, as before.
 +            s_missed = in.saving || s_saveSeen.up ? s_missed + 1 : 0;
-+            if (s_missed == 60) Log("save screen: can't be read, the game's own");
++            if (s_missed == 60) Log(std::string("save screen: the game's own, couldn't read ") + (main == 0 ? "where it is" : s_read.why));
 +            if (s_missed > 2) s_saveSeen.up = false;
 +        }
 +        return s_missed < 60;
@@ -9530,10 +9532,10 @@ index 0000000..486f984
 +}
 diff --git a/plugin/Sources/Gen6Save.cpp b/plugin/Sources/Gen6Save.cpp
 new file mode 100644
-index 0000000..e866cc7
+index 0000000..2223b92
 --- /dev/null
 +++ b/plugin/Sources/Gen6Save.cpp
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,157 @@
 +// The save screen in HD (Gen6Save.hpp).
 +
 +#include "Gen6Save.hpp"
@@ -9563,16 +9565,16 @@ index 0000000..e866cc7
 +        out = ListSeen();
 +        ListSeen l;
 +        u32 list = 0, table = 0, n[2] = {}, cells = 0, cursor = 0;
-+        if (!Follow(read, answers, list) || !Word(read, list, table) || table != S::VtAnswers || !read(list + S::Columns, n, 8) || n[0] != 1 || n[1] == 0 || n[1] > (u32)ListSeen::Most
-+            || !Follow(read, list + S::Cells, cells) || !Word(read, list + S::Cursor, cursor) || cursor >= n[1]) return false;
-+        for (u32 i = 0; i < n[1]; i++)
++        if (!Follow(read, answers, list) || !Word(read, list, table) || table != S::VtAnswers || !read(list + S::Down, n, 8) || n[0] == 0 || n[0] > (u32)ListSeen::Most || n[1] != 1
++            || !Follow(read, list + S::Cells, cells) || !Word(read, list + S::Cursor, cursor) || cursor >= n[0]) return false;
++        for (u32 i = 0; i < n[0]; i++)
 +        {
 +            u32 buffer = 0;
 +            if (!Follow(read, cells + S::Cell * i + S::CellText, buffer) || !ReadWords(read, buffer, l.label[i], ListSeen::Longest) || l.label[i][0] == 0) return false;
 +        }
 +        l.up = true;
 +        l.list = answers;
-+        l.count = (u8)n[1];
++        l.count = (u8)n[0];
 +        l.cursor = (u8)cursor;
 +        out = l;
 +        return true;
@@ -9586,9 +9588,12 @@ index 0000000..e866cc7
 +        u32 table = 0, pictures = 0, util = 0, panes = 0;
 +        if (main == 0 || (main & 3) != 0 || !Word(read, main, table) || ((table - S::VtMain) & 0xFFF) != 0) return false;
 +        const u32 base = table - S::VtMain;
-+        if (!Follow(read, main + S::Pictures, pictures) || !Word(read, pictures, table) || table != base + S::VtPictures || !Follow(read, pictures + S::Util, util)
-+            || !FindPanes(read, util, 0, S::All, panes)) return false;
++        out.why = "its pictures";
++        if (!Follow(read, main + S::Pictures, pictures) || !Word(read, pictures, table) || table != base + S::VtPictures || !Follow(read, pictures + S::Util, util)) return false;
++        out.why = "its panes";
++        if (!FindPanes(read, util, 0, S::All, panes)) return false;
 +
++        const char *why = "";
 +        bool good = true;
 +        const auto shown = [&](u32 number) {
 +            u32 pane = 0;
@@ -9611,15 +9616,17 @@ index 0000000..e866cc7
 +        add(words(0x20), words(0x22) + words(0x24) + words(0x26));
 +        if (shown(S::LastTime)) add(words(0x36), join(words(0x2E), words(0x30) + words(0x32) + words(0x34)));
 +
++        if (!good) why = "the card";
 +        u32 printer = 0;
-+        if (shown(S::Window) && (!Follow(read, util + P::Printer, printer) || !ReadPrinted(read, printer, out.talk, text))) good = false;
++        if (shown(S::Window) && (!Follow(read, util + P::Printer, printer) || !ReadPrinted(read, printer, out.talk, text))) { good = false; why = "the message"; }
 +        out.talk.window = main;
 +        out.talk.layout = 0;
 +
 +        u32 answers = 0;
-+        if (!Word(read, main + S::Answers, answers) || (answers != 0 && !ReadAnswers(read, answers, out.list))) good = false;
-+        if (!good) { out = SaveSeen(); return false; }
++        if (!Word(read, main + S::Answers, answers) || (answers != 0 && !ReadAnswers(read, answers, out.list))) { good = false; why = "the answers"; }
++        if (!good) { out = SaveSeen(); out.why = why; return false; }
 +        out.up = true;
++        out.why = "";
 +        return true;
 +    }
 +
@@ -95140,7 +95147,7 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..dcc776b
+index 0000000..81dcebd
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
 @@ -0,0 +1,277 @@
@@ -95250,7 +95257,7 @@ index 0000000..dcc776b
 +`Gen6Save.hpp`. The save screen (`DllReport.cro`) is on the bottom screen only, so nothing is hidden: the window stays away and our card, text box and
 +answers stand on the picture. Its `MainSystem` hangs in an event nobody points to; the function that clears its heaps (`0x360FD0`, X `0x347CB0`,
 +called with MainSystem `+0x58`) is hooked to learn where it is. `+0x38` pictures (0 when it is through) -> `+0x5C` the 2D parts; `+0x3C` the answers:
-+-> list (class table `0x5DCE74`, X `0x5970E0`): `+0x14` columns, `+0x18` rows, `+0x20` cells of 0x1C (words at `+0x14`), `+0x2C` the cursor. Every
++-> list (class table `0x5DCE74`, X `0x5970E0`): `+0x14` how many down (2), `+0x18` columns (1), `+0x20` cells of 0x1C (words at `+0x14`), `+0x2C` the cursor. Every
 +word on the card is the game's, from its panes. The saving itself isn't touched in any way.
 +
 +## The start menu
@@ -97246,7 +97253,7 @@ index 0000000..7551803
 +    }
 diff --git a/plugin/tests/gen6_save_cases.inc b/plugin/tests/gen6_save_cases.inc
 new file mode 100644
-index 0000000..9d92ce7
+index 0000000..fbcdc06
 --- /dev/null
 +++ b/plugin/tests/gen6_save_cases.inc
 @@ -0,0 +1,48 @@
@@ -97271,10 +97278,10 @@ index 0000000..9d92ce7
 +        put(pane(0x1A) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3); put(pane(0x1A) + P::PaneFlags, 1, 1); put(pane(S::LastTime) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3 && sv.rows.back().name == "Play Time"); put(pane(S::LastTime) + P::PaneFlags, 1, 1);
 +        // The window closed: no message. The answers.
 +        put(pane(S::Window) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && !sv.talk.up); put(pane(S::Window) + P::PaneFlags, 1, 1);
-+        type("Would you like to save your progress?", 37, 1); put(Main + S::Answers, An, 4); put(An, Li, 4); put(Li, S::VtAnswers, 4); put(Li + S::Columns, 1, 4); put(Li + S::Rows, 2, 4); put(Li + S::Cells, Ce, 4); put(Li + S::Cursor, 0, 4);
++        type("Would you like to save your progress?", 37, 1); put(Main + S::Answers, An, 4); put(An, Li, 4); put(Li, S::VtAnswers, 4); put(Li + S::Down, 2, 4); put(Li + S::Across, 1, 4); put(Li + S::Cells, Ce, 4); put(Li + S::Cursor, 0, 4);
 +        for (int i = 0; i < 2; i++) { const std::string w = i ? "No" : "Yes"; const u32 b = Ce + 0x200 + 0x100 * i; put(Ce + S::Cell * i + S::CellText, b, 4); put(b + 4, b + 0x40, 4); put(b + 8, 0x10, 2); put(b + 10, (u32)w.size(), 2); for (size_t k = 0; k < w.size(); k++) put(b + 0x40 + 2 * k, (u8)w[k], 2); put(b + 0x40 + 2 * w.size(), 0, 2); }
 +        for (int i = 0; i < 2; i++) { put(Li + S::Cursor, i, 4); CHECK(G::ReadSave(read, Main, sv, room) && sv.list.up && sv.list.count == 2 && sv.list.cursor == i && str(sv.list.label[0]) == "Yes" && str(sv.list.label[1]) == "No" && !sv.talk.waiting); }
-+        put(Li + S::Cursor, 2, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Li + S::Cursor, 0, 4); put(Li, 1, 4); CHECK(!G::ReadSave(read, Main, sv, room) && !sv.up); put(Li, S::VtAnswers, 4);
++        put(Li + S::Cursor, 2, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Li + S::Cursor, 0, 4); put(Li, 1, 4); CHECK(!G::ReadSave(read, Main, sv, room) && !sv.up && std::string(sv.why) == "the answers"); put(Li, S::VtAnswers, 4);
 +        put(Main + S::Pictures, 0, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Main + S::Pictures, Pi, 4); put(Pi, 3, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Pi, Base + S::VtPictures, 4); CHECK(!G::ReadSave(read, 0, sv, room) && !G::ReadSave(read, Main + 4, sv, room));
 +        {   const std::map<u32, u8> good = m; std::mt19937 r(7); const u32 from[] = { Main, Pi, Ut, La, Lay, An, Li, Ce, Pr, Txt, pane(S::Place), pane(0x22) };
 +            for (int k = 0; k < 20000; k++) { auto it = m.lower_bound(from[r() % 12] + r() % 0x500); if (it != m.end()) it->second = (u8)r(); if (G::ReadSave(read, Main, sv, room)) { CHECK(sv.rows.size() <= 4 && (!sv.list.up || (sv.list.count >= 1 && sv.list.count <= G::ListSeen::Most && sv.list.cursor < sv.list.count))); } if (k % 20 == 19) m = good; } m = good; }
@@ -97300,7 +97307,7 @@ index 0000000..9d92ce7
 +    }
 diff --git a/plugin/tests/gen6_start_cases.inc b/plugin/tests/gen6_start_cases.inc
 new file mode 100644
-index 0000000..75e859f
+index 0000000..e975ad9
 --- /dev/null
 +++ b/plugin/tests/gen6_start_cases.inc
 @@ -0,0 +1,73 @@
@@ -97329,7 +97336,7 @@ index 0000000..75e859f
 +            put(Pi + S::Mode, 2, 1); put(Ut + P::Printer, 0, 4); put(Main + S::Answers, 0, 4); const u32 win = pane(S::Window); { const float y = -90.f; u32 v; std::memcpy(&v, &y, 4); put(win + P::PaneY, v, 4); }
 +            CHECK(G::ReadAsk(read, Proc, ask, room) && ask.up && !ask.talk.up && !ask.list.up && ask.window.at == win);
 +            { namespace T = G::TalkAt; const std::string w = "Delete all saved data?"; put(Ut + P::Printer, Pr, 4); put(Pr, G::Addr::VtMsgWin, 4); for (u32 i = 4; i < 0x80; i++) put(Pr + i, 0, 1); put(Pr + T::Text, Txt, 4); put(Txt + 4, Txt + 0x100, 4); put(Txt + 8, 0x200, 2); put(Txt + 10, (u32)w.size(), 2); for (size_t i = 0; i < w.size(); i++) put(Txt + 0x100 + 2 * i, (u8)w[i], 2); put(Txt + 0x100 + 2 * w.size(), 0, 2); put(Pr + T::Rows, 2, 1); put(Pr + T::Lines, 1, 1); put(Pr + T::Step, 1, 1); put(Pr + T::Offset, (u32)w.size(), 4); }
-+            put(Main + S::Answers, An, 4); put(An, Li, 4); put(An + 4, Wi, 4); put(Wi + 0x18, Wi + 0x100, 4); put(Wi + 0x100 + 0x1AC, Wi + 0x400, 4); put(Wi + 0x404, Wi + 0x500, 4); put(Li, V::VtAnswers, 4); put(Li + V::Columns, 1, 4); put(Li + V::Rows, 2, 4); put(Li + V::Cells, Ce, 4); put(Li + V::Cursor, 1, 4);
++            put(Main + S::Answers, An, 4); put(An, Li, 4); put(An + 4, Wi, 4); put(Wi + 0x18, Wi + 0x100, 4); put(Wi + 0x100 + 0x1AC, Wi + 0x400, 4); put(Wi + 0x404, Wi + 0x500, 4); put(Li, V::VtAnswers, 4); put(Li + V::Down, 2, 4); put(Li + V::Across, 1, 4); put(Li + V::Cells, Ce, 4); put(Li + V::Cursor, 1, 4);
 +            for (int i = 0; i < 2; i++) { const std::string w = i ? "No" : "Yes"; const u32 b = Ce + 0x200 + 0x100 * i; put(Ce + V::Cell * i + V::CellText, b, 4); put(b + 4, b + 0x40, 4); put(b + 8, 0x10, 2); put(b + 10, (u32)w.size(), 2); for (size_t k = 0; k < w.size(); k++) put(b + 0x40 + 2 * k, (u8)w[k], 2); put(b + 0x40 + 2 * w.size(), 0, 2); }
 +            CHECK(G::ReadAsk(read, Proc, ask, room) && ask.talk.up && ask.list.up && ask.list.cursor == 1 && ask.list.count == 2 && ask.answers == Wi + 0x500); put(win + P::PaneY, 7, 4); CHECK(!G::ReadAsk(read, Proc, ask, room) && !ask.up); CHECK(!G::ReadStart(read, Proc, st)); put(Pi + S::Mode, 0, 1);
 +        }
@@ -97713,7 +97720,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..6729c8e
+index 0000000..521ae9b
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -97737,8 +97744,8 @@ index 0000000..6729c8e
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.1", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.1", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.2", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.2", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

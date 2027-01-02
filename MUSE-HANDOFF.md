@@ -3,27 +3,21 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.11.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, Bart's fix to the file list (TitleStyled.cpp) included, and finishes the PC and the start screen. It is the build before it (0.13.0 / 0.11.0) with its test fixed: that test stopped with `std::bad_function_call` on other compilers; the plugin itself is the same.
+**This is 0.11.2, a test build. Branch only: no release, nothing posted.** It is the build before it with the save screen fixed:
 
-New since 0.12.0 / 0.10.0:
+- **Save from the X menu is in HD now.** The card was there, but as soon as Yes / No came the old window took over: the game keeps "two rows, one column" the other way round than was read. Checked against the game's own code this time.
+- The question whether to delete a save (Up + B + X on the title) had the same fault, fixed too.
+- If the save screen ever falls back to the old one again, `stars-x.log` says why.
 
-- **Organize Items in HD:** pick up an item, give it to another Pokemon, in the boxes or the party.
-- **Y in the Boxes:** move, take or give an item, release, and "Old box screen" for box names, wallpapers, search and the Battle Box.
-- **The Hall of Fame at the PC in HD.**
-- **The question whether to delete the save** (Up + B + X on the title) in HD.
+**Bart:** push this kit to a new branch called `test-0.11.2`, not to main. It takes the place of the build before it.
 
-**Bart:** push this kit to a new branch called `test-0.11.1`, not to main. It takes the place of the build before it.
+All tests pass on a computer, also in many other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
 
-All tests pass on a computer, every file compiles for the 3DS, and a new check makes sure that no file is missing from the plugin's list. **Not run on a phone yet.**
+**Garrett's test:**
+1. X menu, Save: the HD card stays up with Yes / No. Say No.
+2. Save again, Yes, by button; once more by tap. Restart and load.
 
-**Garrett's test, save copied first:**
-1. PC, Organize Items: move an item from one Pokemon to another.
-2. In the Boxes press Y: take an item, then give it back.
-3. Y, Old box screen: the game's own opens; B brings you back to the PC.
-4. Release only one you really don't want. Say No once first.
-5. Save, restart: items and boxes are as you left them.
-
-If something is missing or stuck: L + R brings the game's own screen. Then a screenshot, please, and `stars-x.log`.
+If the old window shows: a screenshot and `stars-x.log`, please.
 
 ## Muse: build it
 
