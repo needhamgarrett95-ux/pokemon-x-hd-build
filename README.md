@@ -13,6 +13,35 @@ Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your o
 Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
 
 
+## Roadmap
+
+Current public release: **0.2.1** (Evening in Gold theme, Map button, HD menus and battle).
+A much bigger update is in phone testing now. It is not in the public download yet.
+
+### Done, phone-proven in test builds
+- Prism Gold theme on every HD screen
+- EV/IV viewer in Summary (press X / tap)
+- Field panel: party HP, Pokemon / Bag / Map shortcuts
+- HD text boxes and Yes/No choices, no double-drawn game boxes
+- HD battle bars: HP, names, levels, EXP, status, stat changes, party balls
+- Battle target picker, forget-move screen, ability pop-ups
+- HD Continue screen, save screen, Pokemon Center PC and boxes
+- Hall of Fame screens
+
+![What's new part 2](docs/screenshots/whats-new-part2.jpg)
+*Test build previews with sample data, not phone screenshots.*
+
+### Next
+- HD map, Fly and field moves
+- Trainer Card
+- Keyboard / naming
+- Shops
+
+### Later
+- Everything else that still falls back to the game screen (PSS, contests and similar), one screen at a time.
+
+No dates promised. Each piece ships only after it is proven on a real phone.
+
 ## Screenshots
 
 ![X menu](docs/screenshots/x-menu.jpg)
