@@ -25,34 +25,39 @@ Windows / Mac / Android support is being worked on. This page will be updated wh
 Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
 
 
-## Roadmap
+## Roadmap / progress log
 
-Current public release: **0.2.1** (Evening in Gold theme, Map button, HD menus and battle). Project Helix test builds are in phone testing.
-A much bigger update is in phone testing now. It is not in the public download yet.
+Updated as test builds land. Public download is still the old build until the new one is phone-proven together.
 
-### Done, phone-proven in test builds
-- Prism Gold theme on every HD screen
-- EV/IV viewer in Summary (press X / tap)
-- Field panel: party HP, Pokemon / Bag / Map shortcuts
-- HD text boxes and Yes/No choices, no double-drawn game boxes
-- HD battle bars: HP, names, levels, EXP, status, stat changes, party balls
-- Battle target picker, forget-move screen, ability pop-ups
-- HD Continue screen, save screen, Pokemon Center PC and boxes
-- Hall of Fame screens
+### Public now
+- **0.2.1** Evening in Gold theme, Map button, HD menus/battle. iPhone/iPad only.
 
-![What's new part 2](docs/screenshots/whats-new-part2.jpg)
-*Test build previews with sample data, not phone screenshots.*
+### In phone testing (Project Helix)
+- **0.3.1** Prism Gold theme, EV/IV viewer, touch fixes. Phone-proven.
+- **0.4.0-0.4.1** Field panel party HP + shortcuts. Dim overlay bug found and fixed.
+- **0.5.0-0.5.1** HD text boxes/Yes-No. Double-drawn game box bug found and fixed.
+- **0.6.0-0.6.1** Battle fixes. Phone green.
+- **0.7.0-0.7.2** HD battle bars HP/EXP/status/stat changes, party balls. Flash/choppy HP bugs fixed.
+- **0.8.0** Battle target picker, forget-move, Shift.
+- **0.9.0** Pokemon Center PC menu, save screen.
+- **0.10.0** HD Continue/save-select. Build-list bug found by Bart, fixed.
+- **0.11.0-0.11.3** PC boxes/items/release, Hall of Fame. Test crash fixed. Phone green.
+- **0.12.0** HD Fly map. Working, some bugs being fixed.
+- **0.13.0** Project Helix name/title, install name `project-helix.starsmod`.
+- **0.14.0-0.14.4** HD map, title splash replacing intro, startup performance fixes, Continue polish. Testing now.
 
 ### Next
-- HD map, Fly and field moves
-- Trainer Card
-- Keyboard / naming
-- Shops
+- Trainer Card, keyboard/naming, shops.
+- Remaining screens: PSS, contests, and anything still falling back to game screen.
+- Windows/Mac/Android packs after asset path is confirmed and tested. Sorry again to PC players who tried the iOS file.
+- Later: Throwback theme (OG X/Y UI style), easy Pokemon Y content merge (exclusives/encounters/Megas/items), follower Pokemon investigation.
 
-### Later
-- Everything else that still falls back to the game screen (PSS, contests and similar), one screen at a time.
+### Known bugs / watching
+- Fly map bugs in test builds.
+- Startup performance after title splash, being tuned.
+- PC/Mac/Android install not ready yet.
 
-No dates promised. Each piece ships only after it is proven on a real phone.
+No dates promised. Each piece ships only after real phone proof.
 
 ## Screenshots
 
