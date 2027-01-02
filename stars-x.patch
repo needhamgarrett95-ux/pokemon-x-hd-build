@@ -820,10 +820,10 @@ index 0000000..2680d9b
 +}
 diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
 new file mode 100644
-index 0000000..473ba84
+index 0000000..26bde5d
 --- /dev/null
 +++ b/plugin/Includes/Gen6Dock.hpp
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,73 @@
 +#pragma once
 +
 +// The field panel: a gem at the top left while the player walks. A tap opens the party's HP, live, with three signs that go
@@ -867,6 +867,11 @@ index 0000000..473ba84
 +        bool Open(void) const { return m_open; }
 +        // A finger on the picture, in screen pixels. Gem turns the panel; the others are for the caller.
 +        Hit Tap(int x, int y, u64 now);
++        // For a controller: `turn` (ZR) opens the panel with a mark on its first sign, or closes it. Then Left and Right move the
++        // mark, A (the returned sign) chooses, B closes. `keys`: PartyKey bits, new presses. While Marked the caller keeps the
++        // D-pad, the stick, A and B from the game.
++        Hit Press(bool turn, u32 keys, u64 now);
++        bool Marked(void) const { return m_shown && m_mark >= 0; }
 +
 +        // Its corner of the 400 x 240 picture. Never as large as 360 x 200: the app takes such a layer for a menu and puts an
 +        // almost black sheet over the game behind it (UI/SplitLayer.hpp; seen on the phone, 1 Jan 2027).
@@ -884,7 +889,8 @@ index 0000000..473ba84
 +        const Library *m_text = nullptr;
 +        Pictures m_pic;
 +        Mode m_mode = Mode::Button;
-+        bool m_shown = false, m_open = false;
++        bool m_shown = false, m_open = false, m_before = false;      // m_before: it was open when the mark came
++        int m_mark = -1;
 +        u32 m_version = 0, m_free = 0, m_age = 0;
 +        u64 m_turnAt = 0;
 +        std::vector<Mon> m_team;
@@ -1917,10 +1923,10 @@ index 0000000..1ddafc0
 +}
 diff --git a/plugin/Includes/Gen6Speed.hpp b/plugin/Includes/Gen6Speed.hpp
 new file mode 100644
-index 0000000..0ff7e4d
+index 0000000..daf6cbe
 --- /dev/null
 +++ b/plugin/Includes/Gen6Speed.hpp
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,47 @@
 +#pragma once
 +
 +// Instant text and battle speed for the Gen 6 builds. The text table is the very one of the Ultra Sun build (FastTextPatches.hpp),
@@ -1953,6 +1959,16 @@ index 0000000..0ff7e4d
 +                     bar == BattleSpeed::Fast ? 0xE2800008u : bar == BattleSpeed::Instant ? 0xE2800064u : Stock[4] };
 +        }
 +    }
++    // The black lines round people and Pokemon. The game finds them by comparing each pixel with the ones one step to either side
++    // (EdgeFillter.bcres); the two steps, -1 and +1, stand behind the one function that sets that up. With no step there is no
++    // line. (The places: the players' "No Outlines" codes for the cartridge versions.)
++    namespace Outline
++    {
++        static const uint32_t Steps = ByGame<uint32_t>(0, 0x379EB4, 0x361D34);
++        constexpr std::array<uint32_t, 2> Stock = { 0xBF800000, 0x3F800000 }, None = { 0, 0 };
++    }
++    // Once a frame, at no cost while the setting stays. What is set up already keeps its lines until the next place loads.
++    std::string OutlineFrame(void);
 +    // Once a frame; `battle` is DllBattle's base while a battle runs, else 0. A line for the log when something was changed,
 +    // or when the game's numbers weren't the ones expected (then nothing is written).
 +    std::string SpeedFrame(uint32_t battle);
@@ -2889,7 +2905,7 @@ index 0000000..8be6a35
 +    { 0xFF9AD8, 0xFFC595, 0xC7FFDE },
 +    { 0xFFE8F6, 0xFFF2E7, 0xF2FFF7 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..25d7f5c 100644
+index 2fd9395..98d823b 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2903,11 +2919,11 @@ index 2fd9395..25d7f5c 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.17.0
++SAPPHIRE_VERSION ?= 0.17.2
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.15.0
++SAPPHIRE_VERSION ?= 0.15.2
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -5914,10 +5930,10 @@ index 0000000..3a717c7
 +}
 diff --git a/plugin/Sources/Gen6Dock.cpp b/plugin/Sources/Gen6Dock.cpp
 new file mode 100644
-index 0000000..2f14cc0
+index 0000000..3759a3e
 --- /dev/null
 +++ b/plugin/Sources/Gen6Dock.cpp
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,194 @@
 +// The field panel (Gen6Dock.hpp).
 +
 +#include "Gen6Dock.hpp"
@@ -5994,7 +6010,39 @@ index 0000000..2f14cc0
 +        m_free = free && m_mode != Mode::Off ? std::min<u32>(m_free + 1, 1000) : 0;
 +        const bool shown = m_free >= (u32)Settle;       // not for the moment between two screens
 +        if (m_free == (u32)Settle || (shown && m_open && ++m_age >= (u32)ReadEvery)) { m_age = 0; Read(); }
-+        if (shown != m_shown) { m_shown = shown; m_turnAt = 0; m_version++; }
++        if (shown != m_shown)
++        {
++            // Something else came up: the mark goes, and the panel is as it was without it.
++            if (!shown && m_mark >= 0) { m_mark = -1; m_open = m_before; }
++            m_shown = shown;
++            m_turnAt = 0;
++            m_version++;
++        }
++    }
++
++    Dock::Hit Dock::Press(bool turn, u32 keys, u64 now)
++    {
++        if (!m_shown) return Hit::None;
++        const auto leave = [&]() {
++            m_mark = -1;
++            if (m_open != m_before) { m_open = m_before; m_turnAt = now; }
++            m_version++;
++        };
++        if (turn)
++        {
++            if (m_mark >= 0) { m_before = false; leave(); return Hit::Gem; }
++            m_before = m_open;
++            m_mark = 0;
++            if (!m_open) { m_open = true; m_turnAt = now; m_age = 0; Read(); }
++            m_version++;
++            return Hit::Gem;
++        }
++        if (m_mark < 0) return Hit::None;
++        if (keys & PartyKey::B) { leave(); return Hit::None; }
++        if (keys & PartyKey::A) { const int at = m_mark; leave(); return at == 0 ? Hit::Party : at == 1 ? Hit::Bag : Hit::Map; }
++        const int to = (m_mark + ((keys & PartyKey::Right) ? 1 : (keys & PartyKey::Left) ? 2 : 0)) % 3;
++        if (to != m_mark) { m_mark = to; m_version++; }
++        return Hit::None;
 +    }
 +
 +    Dock::Hit Dock::At(int x, int y) const
@@ -6012,6 +6060,7 @@ index 0000000..2f14cc0
 +        if (!m_shown) return Hit::None;
 +        if (!FingerFind(x, y, [&](int px, int py) { return At(px, py) != Hit::None; })) return Hit::None;
 +        const Hit hit = At(x, y);
++        if (m_mark >= 0) { m_mark = -1; m_version++; }      // a finger: no mark
 +        if (hit != Hit::Gem) return hit;
 +        m_open = !m_open;
 +        m_turnAt = now;
@@ -6060,6 +6109,12 @@ index 0000000..2f14cc0
 +            for (int i = 0; i < 3; i++)
 +            {
 +                const float cx = Left + 12.f + SignW * (i + 0.5f), y = SignY(n);
++                if (i == m_mark)
++                {
++                    const UI::Color mark = GetSettings().uiStyle == UiStyle::Throwback ? UI::Rgb(0xE0, 0x20, 0x2A) : UI::Rgb(0xFF, 0xC2, 0x1E);
++                    pen.Fill(cx - SignW / 2.f + 3.f, y - 4.f, SignW - 6.f, SignH + 4.f, 14.f, UI::Color{ mark.r, mark.g, mark.b, 0x60 });
++                    pen.Ring(cx - SignW / 2.f + 3.f, y - 4.f, SignW - 6.f, SignH + 4.f, 14.f, 4.f, mark);
++                }
 +                pen.Slice(signs[i], cx - 29.f, y + 4.f);
 +                pen.Text(words[i], cx, y + 84.f, P::Fit(Font{ 21.f, 1000, false, 2.f, 2.f, 0.f }, words[i], SignW - 8.f, 12.f), white, ink, DZ::Anchor::Mid, DZ::Align::Center);
 +            }
@@ -6365,10 +6420,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..f92ba8a
+index 0000000..ecf1397
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2088 @@
+@@ -0,0 +1,2110 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -7534,7 +7589,8 @@ index 0000000..f92ba8a
 +    static u32 s_wantAge = 0;
 +    static void DockFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
 +    {
-+        static bool s_ours = false, s_touching = false;
++        static bool s_ours = false, s_touching = false, s_marked = false, s_turnHeld = false;
++        static const u32 MarkKeys = Key::A | Key::B | Key::DPadUp | Key::DPadDown | Key::DPadLeft | Key::DPadRight;
 +        const bool free = in.hd && in.scene == "DllField" && !in.event && !in.saving && in.menuThere && s_flow.Now() == G::Flow::Phase::Field && out.window == G::Window::Off
 +                          && s_leaving == 0 && !s_talk.Shown() && !s_talk.Choosing() && UI::Record::HostDrawsSlices() && UI::Record::HostTapsOnPicture()
 +                          && (s_dock.Shown() || (CaptureRealHeld() & AllKeys & ~((u32)Key::DPadUp | (u32)Key::DPadDown | (u32)Key::DPadLeft | (u32)Key::DPadRight | (u32)Key::B)) == 0);
@@ -7546,6 +7602,7 @@ index 0000000..f92ba8a
 +        {
 +            s_ours = s_dock.Shown();
 +            s_touching = true;      // a finger already down isn't a tap
++            s_marked = false;
 +            if (s_ours) InputCaptureBegin(0, false, true);
 +            else if (!s_menu->Shown() && !s_battleOn && !s_talkTouch) InputCaptureEnd();
 +        }
@@ -7558,19 +7615,37 @@ index 0000000..f92ba8a
 +            if (s_wantAge > 90 && !in.event) { Log("panel: the X menu didn't come"); s_want = nullptr; }
 +            return;
 +        }
++        // ZR, which neither game has a use for (they are older than the button): the panel for a controller. The game's own
++        // samples don't have it, the system's do.
++        const bool turnHeld = !InputModalBlocks() && ((Controller::GetKeysDown() | CaptureRealHeld()) & (u32)Key::ZR) != 0, turn = turnHeld && !s_turnHeld;
++        s_turnHeld = turnHeld;
 +        if (!s_ours) return;
 +        s_straight = false;
 +        u32 tx = 0, ty = 0;
 +        const bool touching = CaptureRealTouch(tx, ty), tap = touching && !s_touching;
 +        s_touching = touching;
-+        if (!tap) return;
-+        float x = 0.f, y = 0.f;
-+        TouchToLayer(tx, ty, x, y);
-+        G::Dock::Hit hit;
++        G::Dock::Hit hit = G::Dock::Hit::None;
++        if (turn || s_dock.Marked())
 +        {
++            const u32 keys = s_dock.Marked() ? MenuKeys(now) : 0u;
++            Lock lock(s_lock);
++            hit = s_dock.Press(turn, keys, now);
++            if (turn) Log(s_dock.Marked() ? "panel: ZR, open" : "panel: ZR, closed");
++        }
++        else if (tap)
++        {
++            float x = 0.f, y = 0.f;
++            TouchToLayer(tx, ty, x, y);
 +            Lock lock(s_lock);
 +            hit = s_dock.Tap((int)x, (int)y, now);
 +        }
++        if (s_dock.Marked() != s_marked)
++        {
++            // What chose or closed it stays hidden from the game until it is let go.
++            s_marked = s_dock.Marked();
++            InputCaptureBegin(s_marked ? MarkKeys : 0u, s_marked, true);
++        }
++        if (hit == G::Dock::Hit::None) return;
 +        s_want = hit == G::Dock::Hit::Party ? "pokemon" : hit == G::Dock::Hit::Bag ? "bag" : hit == G::Dock::Hit::Map ? "map" : nullptr;
 +        s_wantAge = 0;
 +        if (s_want != nullptr) Log(std::string("panel: ") + s_want);
@@ -8229,6 +8304,8 @@ index 0000000..f92ba8a
 +        if (in.scene == "DllBattle" && s_sceneAt != 0 && Process::Read32(s_sceneAt, table) && ((table - G::Battle::VtMainProc) & 0xFFF) == 0) battle = table - G::Battle::VtMainProc;
 +        const std::string speed = G::SpeedFrame(battle);
 +        if (!speed.empty()) Log(speed);
++        const std::string lines = G::OutlineFrame();
++        if (!lines.empty()) Log(lines);
 +#if SD_GEN6 == 2
 +        ContinueLog();
 +#endif
@@ -11109,10 +11186,10 @@ index 0000000..4b14458
 +}
 diff --git a/plugin/Sources/Gen6Speed.cpp b/plugin/Sources/Gen6Speed.cpp
 new file mode 100644
-index 0000000..a0fdd49
+index 0000000..879be5d
 --- /dev/null
 +++ b/plugin/Sources/Gen6Speed.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,92 @@
 +// Instant text and battle speed (Gen6Speed.hpp): the numbers written into the running game, checked before every change.
 +
 +#include "Gen6Speed.hpp"
@@ -11147,6 +11224,19 @@ index 0000000..a0fdd49
 +        if (R_FAILED(svcQueryMemory(&info, &page, address)) || !Process::ProtectMemory(start, 0x1000, MEMPERM_READ | MEMPERM_WRITE | MEMPERM_EXECUTE)) return false;
 +        const bool done = Process::Patch(address, word);
 +        return Process::ProtectMemory(start, 0x1000, info.perm) && done;
++    }
++
++    std::string OutlineFrame(void)
++    {
++        static int s_now = 1;       // 1 the game's, 0 none, -1 left alone
++        const int want = GetSettings().outlines ? 1 : 0;
++        if (s_now < 0 || s_now == want) return "";
++        const auto &from = s_now ? Outline::Stock : Outline::None, &to = want ? Outline::Stock : Outline::None;
++        if (!Matches(Outline::Steps, nullptr, from.data(), from.size())) { s_now = -1; return "outlines: other numbers there, left alone"; }
++        for (u32 i = 0; i < to.size(); i++)
++            if (!PatchWord(Outline::Steps + 4 * i, to[i])) { s_now = -1; return "outlines: can't write"; }
++        s_now = want;
++        return want ? "outlines: the game's" : "outlines: none";
 +    }
 +
 +    std::string SpeedFrame(u32 battle)
@@ -13500,10 +13590,10 @@ index 6cd6006..6e34ee8 100644
  
      const char *PartyBarName(PartyBarMode mode)
 diff --git a/plugin/Sources/SettingsMenu.cpp b/plugin/Sources/SettingsMenu.cpp
-index 03387da..5d9da44 100644
+index 03387da..584e925 100644
 --- a/plugin/Sources/SettingsMenu.cpp
 +++ b/plugin/Sources/SettingsMenu.cpp
-@@ -10,7 +10,7 @@ namespace SettingsMenu
+@@ -10,12 +10,12 @@ namespace SettingsMenu
      // In Row order (Def indexes it by row).
      static const RowDef s_defs[RowCount] = {
          // Display
@@ -13512,6 +13602,12 @@ index 03387da..5d9da44 100644
          { Row::Font, "font", "display", "ui_font", 2, { "original", "nunito" }, { "original", "nunito" }, FlagNew | FlagPreview, A::Live, 0 },
          { Row::MenuSize, "menu_size", "display", "menu_size", 3, { "medium", "small", "minimal" }, { "medium", "small", "minimal" }, 0, A::Live, 0 },
          { Row::MenuMotion, "menu_motion", "display", "menu_motion", 3, { "full", "reduced", "off" }, { "full", "reduced", "off" }, 0, A::Live, 0 },   // off too
+         { Row::Rotom, "rotom", "display", "rotom_style", 3, { "game_art", "vector", "pixel" }, { "game", "vector", "pixel" }, 0, A::Live, 0 },
+-        { Row::Outlines, "outlines", "display", "outlines", 2, { "off", "on" }, { "off", "on" }, FlagPreview, A::Live, 0 },
++        { Row::Outlines, "outlines", "display", "outlines", 2, { "off", "on" }, { "off", "on" }, FlagPreview, OwnOptions ? A::NextScreen : A::Live, 0 },
+         { Row::Fps60, "fps60", "display", "fps60", 2, { "off", "on" }, { "off", "field" }, 0, A::Live, 0 },
+         { Row::Glyphs, "glyphs", "controls", "glyphs", 4, { "glyphs_3ds", "glyphs_xbox", "glyphs_playstation", "glyphs_nintendo" },
+           { "3ds", "xbox", "playstation", "nintendo" }, 0, A::Live, 0 },
 @@ -27,10 +27,10 @@ namespace SettingsMenu
          { Row::PartyBar, "party_bar", "battle", "party_bar", 3, { "choosing", "always", "off" }, { "menu", "always", "off" }, 0, A::Live, 0 },
          { Row::OppParty, "opponent_party", "battle", "opponent_party", 2, { "off", "on" }, { "off", "on" }, FlagNew, A::NextBattle, 0 },
@@ -13558,7 +13654,7 @@ index 03387da..5d9da44 100644
 +#if SD_GEN6
 +        // Only what Alpha Sapphire has.
 +        (void)head;
-+        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::TextBoxes, Row::FieldPanel, Row::MenuMotion, Row::Glyphs }) row(r);
++        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::TextBoxes, Row::FieldPanel, Row::Outlines, Row::MenuMotion, Row::Glyphs }) row(r);
 +        else if (tab == Tab::Battle) for (Row r : { Row::HdBattle, Row::Speed, Row::GameEffects, Row::GameBattleStyle }) row(r);
 +        else if (tab == Tab::Gameplay) for (Row r : { Row::Instant, Row::GameTextSpeed }) row(r);
 +        return out;
@@ -375532,10 +375628,10 @@ index 0000000..1c2dfe7
 +#endif
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..3be9f54
+index 0000000..f770e5e
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1060 @@
+@@ -0,0 +1,1073 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -375906,6 +376002,19 @@ index 0000000..3be9f54
 +        { std::mt19937 r(5); for (int round = 0; round < 400; round++) { live.clear(); for (const auto &m : h.mem.rs) for (int i = 0; i < 40; i++) live[m.at + r() % (u32)m.d.size()] = (u8)r(); frames(true, 31); for (const D::Mon &m : dock.Team()) CHECK(m.egg || (m.hp <= m.max && m.max > 0)); if (round % 20 == 0) lists(); } live.clear(); frames(true, 31); CHECK(dock.Team()[0].hp == 151); }
 +        frames(false, 1); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); reads = 0; frames(false, 200); CHECK(reads == 0);
 +        frames(true, 30); CHECK(dock.Shown() && dock.Open()); dock.Tap(16, 42, t); CHECK(!dock.Open()); t += 2000; reads = 0; frames(true, 200); CHECK(reads == 0);
++        {   // With a controller: ZR, Left and Right, A or B.
++            CHECK(!dock.Open() && dock.Press(false, K::A | K::B | K::Right, t) == D::Hit::None && !dock.Marked() && !dock.Open());
++            const auto sign = [&](u32 keys) { t += 400; return dock.Press(false, keys, t); };
++            const auto turn = [&] { t += 400; return dock.Press(true, 0, t); };
++            CHECK(turn() == D::Hit::Gem && dock.Open() && dock.Marked() && dock.Moving(t)); t += 2000; const auto first = lists(); CHECK(sign(0) == D::Hit::None && lists() == first);
++            CHECK(sign(K::Right) == D::Hit::None && lists() != first && sign(K::A) == D::Hit::Bag && !dock.Marked() && !dock.Open());
++            turn(); CHECK(sign(K::A) == D::Hit::Party); turn(); sign(K::Left); CHECK(sign(K::A) == D::Hit::Map); turn(); for (int i = 0; i < 3; i++) sign(K::Right); CHECK(sign(K::A) == D::Hit::Party);
++            turn(); CHECK(sign(K::B) == D::Hit::None && !dock.Marked() && !dock.Open()); turn(); turn(); CHECK(!dock.Marked() && !dock.Open());
++            turn(); CHECK(sign(K::Up) == D::Hit::None && sign(K::Down) == D::Hit::None && dock.Marked());
++            frames(false, 1); CHECK(!dock.Marked() && !dock.Open() && turn() == D::Hit::None && !dock.Marked()); frames(true, 30); CHECK(dock.Shown() && !dock.Marked() && !dock.Open());     // somebody talks: gone, and not back by itself
++            dock.Tap(16, 42, t); CHECK(dock.Open()); turn(); CHECK(dock.Open() && dock.Marked()); sign(K::B); CHECK(dock.Open() && !dock.Marked()); turn(); dock.Tap(60, 60, t); CHECK(!dock.Marked() && dock.Open());     // open by finger: B leaves it open, a finger takes the mark off
++            turn(); turn(); CHECK(!dock.Open()); t += 2000;
++        }
 +        dock.Set(D::Mode::Off); frames(true, 60); CHECK(!dock.Shown()); dock.Set(D::Mode::Open); frames(true, 60); CHECK(dock.Shown() && dock.Open() && says("151/173"));
 +        // Straight to a page, and with one B out again; opened with X, B still leads to the X menu.
 +        for (const char *name : { "pokemon", "bag" })
@@ -376340,7 +376449,7 @@ index 0000000..3be9f54
 +            u32 asked = 0;
 +            for (int tab = 0; tab < 3; tab++)
 +            {
-+                for (int row = 0; row < 5; row++)
++                for (int row = 0; row < 6; row++)
 +                {
 +                    for (u32 k : { K::Left, K::Right, K::Right, K::A })
 +                    {
@@ -376360,7 +376469,7 @@ index 0000000..3be9f54
 +                h.menu.Press(K::R, now);
 +            }
 +            CHECK(asked == 7); std::vector<int> seen(S::RowCount); for (auto &x : set) seen[(int)x.first]++;
-+            for (S::Row r : { S::Row::UiStyle, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::TextBoxes, S::Row::FieldPanel, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
++            for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::TextBoxes, S::Row::FieldPanel, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
 +            // Every tab and every value by finger.
 +            s = GetSettings(); s.uiStyle = (UiStyle)style; SetSettings(s); set.clear(); h.menu.Press(K::L, now); h.menu.Press(K::L, now);
 +            for (int y = 2; y < 240; y += 5) for (int x = 2; x < 400; x += 7) { const G::Order o = h.menu.Tap(x, y, now); if (h.menu.Waiting()) h.menu.Done(o, true, now); if (h.menu.Now() != G::Page::Options) { CHECK(o.kind == G::Order::None || o.kind == G::Order::Open); h.menu.Open(now, true); break; } }
@@ -376368,7 +376477,7 @@ index 0000000..3be9f54
 +            if (h.menu.Now() == G::Page::Options) { const G::Order o = h.menu.Press(K::Start, now); CHECK(o.kind == G::Order::Open && o.entry == G::Entry::Options); h.menu.Done(o, false, now); h.menu.Press(K::B, now); CHECK(h.menu.Now() == G::Page::X && h.menu.Describe().find("options") != std::string::npos); }
 +        }
 +        // What the choices say in the ini comes back as the same choices.
-+        for (S::Row r : { S::Row::UiStyle, S::Row::MenuMotion, S::Row::Glyphs, S::Row::Speed, S::Row::Instant })
++        for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::MenuMotion, S::Row::Glyphs, S::Row::Speed, S::Row::Instant })
 +            for (int v = 0; v < S::Def(r).count; v++)
 +            {
 +                std::string text = "[controls]\npanel_key = L+R\n\n[scenes]\n; DllBattle = panel\n"; S::IniWrite w[2]; const int n = S::IniWrites(r, v, w); CHECK(n >= 1);
@@ -377341,7 +377450,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..24f8dc7
+index 0000000..0c49433
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -377365,8 +377474,8 @@ index 0000000..24f8dc7
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.17.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.15.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.17.2", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.15.2", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
