@@ -3,21 +3,21 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.11.2, a test build. Branch only: no release, nothing posted.** It is the build before it with the save screen fixed:
+**This is 0.11.3, a test build. Branch only: no release, nothing posted.** It is the build before it with the save screen fixed again:
 
-- **Save from the X menu is in HD now.** The card was there, but as soon as Yes / No came the old window took over: the game keeps "two rows, one column" the other way round than was read. Checked against the game's own code this time.
-- The question whether to delete a save (Up + B + X on the title) had the same fault, fixed too.
-- If the save screen ever falls back to the old one again, `stars-x.log` says why.
+- **Save from the X menu.** The game builds most screens with a numbered list of their parts, but not this one. The mod looked for that list, found none and let the old window show, every time. It now finds the parts by name, as the game does. That lookup was run against the game's own code: 92 of 92 the same in both games.
+- The same lookup now backs up the PC, start, Hall of Fame and ability-sign readers.
 
-**Bart:** push this kit to a new branch called `test-0.11.2`, not to main. It takes the place of the build before it.
+**Bart:** push this kit to a new branch called `test-0.11.3`, not to main. It takes the place of the build before it.
 
-All tests pass on a computer, also in many other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
+All tests pass on a computer, also in other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. X menu, Save: the HD card stays up with Yes / No. Say No.
-2. Save again, Yes, by button; once more by tap. Restart and load.
+1. Check that the mod's page says 0.11.3.
+2. X menu, Save: the HD card, message and Yes / No. Say No.
+3. Save again and say Yes. Restart and load it.
 
-If the old window shows: a screenshot and `stars-x.log`, please.
+If the old window still shows: `stars-x.log`, please.
 
 ## Muse: build it
 

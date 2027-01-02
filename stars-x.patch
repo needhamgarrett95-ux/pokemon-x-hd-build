@@ -1430,16 +1430,19 @@ index 0000000..cd21313
 +}
 diff --git a/plugin/Includes/Gen6Pc.hpp b/plugin/Includes/Gen6Pc.hpp
 new file mode 100644
-index 0000000..3acb96b
+index 0000000..7248e6f
 --- /dev/null
 +++ b/plugin/Includes/Gen6Pc.hpp
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,73 @@
 +#pragma once
 +
 +// A Pokemon Center's PC (DllPCMenu.cro) in HD: its message and its list go to the same text box and choices as the field's
 +// (Gen6Talk.hpp), its storage entries open the HD Boxes. The game's own runs on behind it and decides everything else; what
 +// can't be read whole stays the game's, in its window. Docs: ALPHA-SAPPHIRE.md, "The PC".
 +// Pure, as Gen6Talk.hpp.
++
++#include <string>
++#include <vector>
 +
 +#include "Gen6Talk.hpp"
 +
@@ -1462,7 +1465,7 @@ index 0000000..3acb96b
 +        static const u32 Inner = 0x24, Step = 0x18, Work = 0x28;                        // proc -> the one with the steps -> its work
 +        static const u32 Pictures = 0x00, Choices = 0x04, Util = 0x08;                  // work -> pictures, choices; pictures -> the 2D parts
 +        static const u32 Layouts = 0x1C, Printer = 0x34;                                // of those: 8 bytes a layout (0 top, 1 bottom)
-+        static const u32 Panes = 0xC8, PaneInfo = 0xBC;                                 // a layout's work: its panes by number, how many
++        static const u32 Panes = 0xC8, PaneInfo = 0xBC, Root = 0x10;                   // a layout's work: its panes by number (0: no list), their names and how many, the tree
 +        static const u32 Buttons = 0x18, Cursor = 0x1C, CursorPlace = 0x14, Items = 0x20, Count = 0x70, Most = 5;     // 8 bytes an item: button pane, entry
 +        // Panes of the top: the message's window, the help for an entry, the two rows a message is typed in; where they stand.
 +        static const u32 Window = 0x64, Help = 0x67, Row = 0x69, Row2 = 0x6B, All = 0x6D;
@@ -1483,10 +1486,22 @@ index 0000000..3acb96b
 +    };
 +    // `scene`: the running GameProc. `text`: TalkRoom long.
 +    bool ReadPc(const MemRead &read, u32 scene, PcSeen &out, u16 *text);
++    // A picture's panes by number. The game keeps a list of them only where the screen asked for one (the PC and the title do,
++    // the save screen doesn't); without it, it looks each up by its name in the tree, and so does this.
++    class PaneList
++    {
++    public:
++        bool Open(const MemRead &read, u32 work, u32 least);
++        bool At(const MemRead &read, u32 number, u32 &pane) const;
++    private:
++        struct One { char name[0x10]; u32 at; };
++        u32 m_list = 0, m_names = 0, m_many = 0;
++        std::vector<One> m_all;
++    };
 +
 +    // The same 2D parts in other screens: a layout's panes by number (`least` of them at least), and a TextBox's words, a row
 +    // at a time (`rows`: count x room), the games' tags left out.
-+    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, u32 &panes);
++    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, PaneList &panes);
 +    bool ReadPane(const MemRead &read, u32 pane, u16 *rows, int count, int room);
 +    // As UTF-8, without the games' wide spaces around and between the words.
 +    std::string PlainWords(const u16 *words);
@@ -2247,7 +2262,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..9b06fd1 100644
+index 2fd9395..ec0885b 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2261,11 +2276,11 @@ index 2fd9395..9b06fd1 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.13.2
++SAPPHIRE_VERSION ?= 0.13.3
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.11.2
++SAPPHIRE_VERSION ?= 0.11.3
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -2388,10 +2403,10 @@ index 8acf604..60517b2 100644
      {
 diff --git a/plugin/Sources/Gen6Bars.cpp b/plugin/Sources/Gen6Bars.cpp
 new file mode 100644
-index 0000000..7e646ce
+index 0000000..3877d0c
 --- /dev/null
 +++ b/plugin/Sources/Gen6Bars.cpp
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,499 @@
 +// A battle's HP bars in HD (Gen6Bars.hpp).
 +
 +#include "Gen6Bars.hpp"
@@ -2400,6 +2415,7 @@ index 0000000..7e646ce
 +#include <cmath>
 +#include <cstring>
 +
++#include "Gen6Pc.hpp"
 +#include "Settings.hpp"
 +#include "UI/Record.hpp"
 +#include "UI/Region.hpp"
@@ -2552,18 +2568,19 @@ index 0000000..7e646ce
 +        namespace B = Battle;
 +        out = AbilitySeen();
 +        const u32 at = screens + B::AbilityWin;
-+        u32 table = 0, picture = 0, panes = 0;
++        u32 table = 0, picture = 0;
++        PaneList panes;
 +        u8 on[2] = {};
 +        if (screens == 0 || !Word(read, at, table) || table != base + B::VtAbilityWin || !Word(read, at + 0x14, picture) || picture == 0 || !Word(read, picture + 4, out.layout) || out.layout == 0)
 +            return false;
-+        if (!read(at + B::AbilityOn, on, 2) || !Word(read, out.layout + 0xC8, panes) || panes == 0) return true;
++        if (!read(at + B::AbilityOn, on, 2) || !panes.Open(read, out.layout, 1)) return true;
 +        for (int side = 0; side < 2; side++)
 +        {
 +            // The words as its picture keeps them: a TextBox's text at +0xD4, how many letters at +0xFA.
 +            u32 pane = 0, words = 0;
 +            u8 size[2];
 +            u16 raw[48] = {}, text[48] = {};
-+            if (on[side] != 1 || !Word(read, panes + 4 * B::AbilityPane[side], pane) || pane == 0 || !Word(read, pane + 0xD4, words) || words == 0 || !read(pane + 0xFA, size, 2)) continue;
++            if (on[side] != 1 || !panes.At(read, B::AbilityPane[side], pane) || !Word(read, pane + 0xD4, words) || words == 0 || !read(pane + 0xFA, size, 2)) continue;
 +            const u32 n = std::min<u32>(size[0] | size[1] << 8, 47);
 +            if (n == 0 || !read(words, raw, 2 * n)) continue;
 +            int k = 0;
@@ -5422,10 +5439,10 @@ index 0000000..3ab37a3
 +}
 diff --git a/plugin/Sources/Gen6Hall.cpp b/plugin/Sources/Gen6Hall.cpp
 new file mode 100644
-index 0000000..06055a5
+index 0000000..e15cb5d
 --- /dev/null
 +++ b/plugin/Sources/Gen6Hall.cpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,140 @@
 +// The PC's Hall of Fame in HD (Gen6Hall.hpp).
 +
 +#include "Gen6Hall.hpp"
@@ -5450,21 +5467,22 @@ index 0000000..06055a5
 +    {
 +        namespace H = HallAt;
 +        out = HallSeen();
-+        u32 table = 0, main = 0, work = 0, pictures = 0, util = 0, panes = 0;
++        PaneList panes;
++        u32 table = 0, main = 0, work = 0, pictures = 0, util = 0;
 +        if (scene == 0 || !Word(read, scene, table) || ((table - H::VtProc) & 0xFFF) != 0 || !Follow(read, scene + H::Main, main) || !Follow(read, main + H::Work, work)
 +            || !Follow(read, work, pictures) || !Follow(read, pictures + H::Util, util) || !FindPanes(read, util, 1, H::All, panes)) return false;
 +        bool good = true;
 +        const auto shown = [&](u32 number) {
 +            u32 pane = 0;
 +            u8 flags = 0;
-+            if (!Follow(read, panes + 4 * number, pane) || !read(pane + PcAt::PaneFlags, &flags, 1)) good = false;
++            if (!panes.At(read, number, pane) || !read(pane + PcAt::PaneFlags, &flags, 1)) good = false;
 +            return (flags & 1) != 0;
 +        };
 +        const auto words = [&](u32 number) {
 +            u32 pane = 0;
 +            u16 row[64] = {};
 +            if (!shown(number)) return std::string();
-+            if (!Follow(read, panes + 4 * number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
++            if (!panes.At(read, number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
 +            return PlainWords(row);
 +        };
 +        HallSeen s;
@@ -9401,10 +9419,10 @@ index 0000000..35af370
 +}
 diff --git a/plugin/Sources/Gen6Pc.cpp b/plugin/Sources/Gen6Pc.cpp
 new file mode 100644
-index 0000000..486f984
+index 0000000..4744d67
 --- /dev/null
 +++ b/plugin/Sources/Gen6Pc.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,167 @@
 +#include "Gen6Pc.hpp"
 +
 +#include <cstring>
@@ -9452,12 +9470,54 @@ index 0000000..486f984
 +        return out;
 +    }
 +
-+    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, u32 &panes)
++    bool PaneList::Open(const MemRead &read, u32 work, u32 least)
 +    {
 +        namespace P = PcAt;
-+        u32 layouts = 0, at = 0, own = 0, info = 0, many = 0;
-+        return Follow(read, util + P::Layouts, layouts) && Follow(read, layouts + 8 * layout, at) && Follow(read, at + 4, own) && Follow(read, own + P::Panes, panes)
-+               && Follow(read, own + P::PaneInfo, info) && Follow(read, info + 8, many) && Word(read, many, many) && many >= least && many <= 0x400;
++        *this = PaneList();
++        u32 info = 0, root = 0;
++        if (!Follow(read, work + P::PaneInfo, info) || !Follow(read, info + 8, m_names) || !Word(read, m_names, m_many) || m_many < least || m_many > 36 * 36 || !Word(read, work + P::Panes, m_list) || (m_list & 3) != 0) return false;
++        if (m_list != 0) return true;
++        if (!Follow(read, work + P::Root, root) || !Follow(read, root + P::Root, root)) return false;
++        // The tree: a pane's children are a ring around its +0x14, each tied in at its own +4.
++        std::vector<u32> left(1, root);
++        m_all.reserve(64);
++        while (!left.empty())
++        {
++            u8 b[0xC8];
++            const u32 at = left.back();
++            left.pop_back();
++            if (m_all.size() >= 0x200 || !read(at, b, sizeof(b))) return false;
++            One one;
++            std::memcpy(one.name, b + 0xB8, sizeof(one.name));
++            one.at = at;
++            m_all.push_back(one);
++            u32 next = 0;
++            std::memcpy(&next, b + 0x14, 4);
++            for (int i = 0; next != at + 0x14; i++)
++            {
++                if (i >= 0x200 || next < 0x1000 || (next & 3) != 0) return false;
++                left.push_back(next - 4);
++                if (!Word(read, next, next)) return false;
++            }
++        }
++        return true;
++    }
++
++    bool PaneList::At(const MemRead &read, u32 number, u32 &pane) const
++    {
++        if (number >= m_many) return false;
++        if (m_list != 0) return Follow(read, m_list + 4 * number, pane);
++        char name[0x10];
++        if (!read(m_names + 4 + 0x20 * number, name, sizeof(name)) || name[0] == 0) return false;
++        for (const One &one : m_all) if (std::strncmp(one.name, name, sizeof(name)) == 0) { pane = one.at; return true; }
++        return false;
++    }
++
++    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, PaneList &panes)
++    {
++        namespace P = PcAt;
++        u32 layouts = 0, at = 0, work = 0;
++        return Follow(read, util + P::Layouts, layouts) && Follow(read, layouts + 8 * layout, at) && Follow(read, at + 4, work) && panes.Open(read, work, least);
 +    }
 +
 +    bool ReadPc(const MemRead &read, u32 scene, PcSeen &out, u16 *text)
@@ -9470,7 +9530,7 @@ index 0000000..486f984
 +        if (!Word(read, base + P::Steps + 8 * P::StepWait, code) || code != base + P::WaitCode) return false;
 +        if (!Follow(read, scene + P::Inner, inner) || !Word(read, inner + P::Step, step) || step >= P::MostSteps || !Follow(read, inner + P::Work, work)
 +            || !Follow(read, work + P::Pictures, pictures) || !Follow(read, work + P::Choices, choices) || !Follow(read, pictures + P::Util, util)) return false;
-+        u32 panes[2] = {};
++        PaneList panes[2];
 +        if (!FindPanes(read, util, 0, P::All, panes[0]) || !FindPanes(read, util, 1, 0x20, panes[1])) return false;
 +
 +        // Where the game's message stands: as the layout has it, or moved away by us.
@@ -9480,7 +9540,7 @@ index 0000000..486f984
 +        {
 +            float y = 0.f;
 +            u8 flags = 0;
-+            if (!Follow(read, panes[0] + 4 * mine[i].number, out.pane[i].at) || !read(out.pane[i].at + P::PaneY, &y, 4) || !read(out.pane[i].at + P::PaneFlags, &flags, 1)
++            if (!panes[0].At(read, mine[i].number, out.pane[i].at) || !read(out.pane[i].at + P::PaneY, &y, 4) || !read(out.pane[i].at + P::PaneFlags, &flags, 1)
 +                || (y != mine[i].y && y != mine[i].y - P::Away)) { out = PcSeen(); return false; }
 +            out.pane[i].y = mine[i].y;
 +            seen[i] = (flags & 1) != 0;
@@ -9515,7 +9575,7 @@ index 0000000..486f984
 +            {
 +                u32 item[2] = {}, pane = 0;
 +                // The label is drawn by the button's own pane less two (4 and 2, 9 and 7, ... 0x1F and 0x1D).
-+                if (!read(choices + P::Items + 8 * i, item, 8) || item[0] < 4 || item[0] > 0x1F || item[1] > 0x1F || !Follow(read, panes[1] + 4 * (item[0] - 2), pane)
++                if (!read(choices + P::Items + 8 * i, item, 8) || item[0] < 4 || item[0] > 0x1F || item[1] > 0x1F || !panes[1].At(read, (item[0] - 2), pane)
 +                    || !ReadPane(read, pane, l.label[i], 1, ListSeen::Longest) || l.label[i][0] == 0) { out = PcSeen(); return false; }
 +                if (i == place) { out.boxes = item[1] - P::Deposit < 3; out.items = item[1] == P::Deposit + 3; }
 +            }
@@ -9532,10 +9592,10 @@ index 0000000..486f984
 +}
 diff --git a/plugin/Sources/Gen6Save.cpp b/plugin/Sources/Gen6Save.cpp
 new file mode 100644
-index 0000000..2223b92
+index 0000000..aba052d
 --- /dev/null
 +++ b/plugin/Sources/Gen6Save.cpp
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,158 @@
 +// The save screen in HD (Gen6Save.hpp).
 +
 +#include "Gen6Save.hpp"
@@ -9585,7 +9645,8 @@ index 0000000..2223b92
 +        namespace S = SaveAt;
 +        namespace P = PcAt;
 +        out = SaveSeen();
-+        u32 table = 0, pictures = 0, util = 0, panes = 0;
++        PaneList panes;
++        u32 table = 0, pictures = 0, util = 0;
 +        if (main == 0 || (main & 3) != 0 || !Word(read, main, table) || ((table - S::VtMain) & 0xFFF) != 0) return false;
 +        const u32 base = table - S::VtMain;
 +        out.why = "its pictures";
@@ -9598,13 +9659,13 @@ index 0000000..2223b92
 +        const auto shown = [&](u32 number) {
 +            u32 pane = 0;
 +            u8 flags = 0;
-+            if (!Follow(read, panes + 4 * number, pane) || !read(pane + P::PaneFlags, &flags, 1)) good = false;
++            if (!panes.At(read, number, pane) || !read(pane + P::PaneFlags, &flags, 1)) good = false;
 +            return (flags & 1) != 0;
 +        };
 +        const auto words = [&](u32 number) {
 +            u32 pane = 0;
 +            u16 row[64] = {};
-+            if (!Follow(read, panes + 4 * number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
++            if (!panes.At(read, number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
 +            return PlainWords(row);
 +        };
 +        const auto join = [](const std::string &a, const std::string &b) { return a.empty() || b.empty() ? a + b : a + " " + b; };
@@ -9780,10 +9841,10 @@ index 0000000..a0fdd49
 +}
 diff --git a/plugin/Sources/Gen6Start.cpp b/plugin/Sources/Gen6Start.cpp
 new file mode 100644
-index 0000000..974f413
+index 0000000..4d87117
 --- /dev/null
 +++ b/plugin/Sources/Gen6Start.cpp
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,153 @@
 +// The menu after the title in HD (Gen6Start.hpp).
 +
 +#include "Gen6Start.hpp"
@@ -9806,7 +9867,8 @@ index 0000000..974f413
 +        namespace S = StartAt;
 +        namespace P = PcAt;
 +        out = StartSeen();
-+        u32 table = 0, main = 0, step = 0, pictures = 0, util = 0, panes = 0, cursor = 0;
++        PaneList panes;
++        u32 table = 0, main = 0, step = 0, pictures = 0, util = 0, cursor = 0;
 +        u8 mode = 0, fourth = 0;
 +        if (scene == 0 || !Word(read, scene, table) || ((table - S::VtProc) & 0xFFF) != 0) return false;
 +        const u32 base = table - S::VtProc;
@@ -9819,13 +9881,13 @@ index 0000000..974f413
 +        const auto words = [&](u32 number) {
 +            u32 pane = 0;
 +            u16 row[64] = {};
-+            if (!Follow(read, panes + 4 * number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
++            if (!panes.At(read, number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
 +            return PlainWords(row);
 +        };
 +        const auto shown = [&](u32 number) {
 +            u32 pane = 0;
 +            u8 flags = 0;
-+            if (!Follow(read, panes + 4 * number, pane) || !read(pane + P::PaneFlags, &flags, 1)) good = false;
++            if (!panes.At(read, number, pane) || !read(pane + P::PaneFlags, &flags, 1)) good = false;
 +            return (flags & 1) != 0;
 +        };
 +        Screens::TitleView &v = out.view;
@@ -9837,7 +9899,7 @@ index 0000000..974f413
 +        v.time = words(S::Hours) + words(S::Colon) + words(S::Minutes);
 +        for (int i = 0; i < 2 + fourth; i++) v.entries[i] = words(S::Rows[i]);
 +        v.cursor = (int)cursor;
-+        for (u32 i = 0; i < S::Parts; i++) if ((i != 3 || fourth != 0) && !Follow(read, panes + 4 * S::Part[i], out.pane[i])) good = false;
++        for (u32 i = 0; i < S::Parts; i++) if ((i != 3 || fourth != 0) && !panes.At(read, S::Part[i], out.pane[i])) good = false;
 +        // Not filled in yet, or not what it is taken for: every row the cursor can get to has to be there.
 +        good = good && !v.player.empty() && !v.proceed.empty() && !v.entries[0].empty() && !v.entries[1].empty() && (fourth == 0 || !v.entries[2].empty()) && (int)cursor <= 2 + fourth;
 +        if (!good) { out = StartSeen(); return false; }
@@ -9851,15 +9913,16 @@ index 0000000..974f413
 +        namespace S = StartAt;
 +        namespace P = PcAt;
 +        out = AskSeen();
++        PaneList panes;
 +        AskSeen a;
-+        u32 table = 0, main = 0, pictures = 0, util = 0, panes = 0, printer = 0, answers = 0;
++        u32 table = 0, main = 0, pictures = 0, util = 0, printer = 0, answers = 0;
 +        u8 mode = 0, flags = 0;
 +        float y = 0.f;
 +        if (scene == 0 || !Word(read, scene, table) || ((table - S::VtProc) & 0xFFF) != 0) return false;
 +        const u32 base = table - S::VtProc;
 +        if (!Follow(read, scene + S::Main, main) || !Word(read, main, table) || table != base + S::VtMain || !Follow(read, main + S::Pictures, pictures) || !Word(read, pictures, table)
 +            || table != base + S::VtPictures || !read(pictures + S::Mode, &mode, 1) || mode != 2 || !Follow(read, pictures + S::Util, util) || !FindPanes(read, util, 0, S::AskAll, panes)
-+            || !Follow(read, panes + 4 * S::Window, a.window.at) || !read(a.window.at + P::PaneY, &y, 4) || (y != -90.f && y != -90.f - P::Away) || !read(a.window.at + P::PaneFlags, &flags, 1)
++            || !panes.At(read, S::Window, a.window.at) || !read(a.window.at + P::PaneY, &y, 4) || (y != -90.f && y != -90.f - P::Away) || !read(a.window.at + P::PaneFlags, &flags, 1)
 +            || !Word(read, main + S::Answers, answers) || !Word(read, util + P::Printer, printer)) return false;
 +        a.window.y = -90.f;
 +        if ((flags & 1) != 0 && printer != 0 && !ReadPrinted(read, printer, a.talk, text)) return false;
@@ -95147,10 +95210,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..81dcebd
+index 0000000..af27dab
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,279 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -95293,6 +95356,8 @@ index 0000000..81dcebd
 +
 +**Saving.** GameManager `+0x48` is the field; its `+0x17C` is 1 exactly while the save screen stands in the X menu's place
 +(`+0x174`, 0 meanwhile). Only then, and only if the HD card can't stand for it, does the window show.
++Its picture is built without the list of panes by number that the PC and the title have (`+0xC8` of a layout's work is 0); the
++game then goes by name through the tree, and so does `PaneList`.
 +
 +If a single checked word of the game's code differs (a game update moves it), nothing is hooked: the plugin only shows the
 +bottom screen.
@@ -95565,7 +95630,7 @@ index 0f080de..2e4a54c 100644
 +	./$(OUT)/gen6x_menu_test $(OUT)/gen6x-fixture
 diff --git a/plugin/tests/gen6_bars_cases.inc b/plugin/tests/gen6_bars_cases.inc
 new file mode 100644
-index 0000000..c0517b5
+index 0000000..a5a7b1c
 --- /dev/null
 +++ b/plugin/tests/gen6_bars_cases.inc
 @@ -0,0 +1,135 @@
@@ -95612,7 +95677,7 @@ index 0000000..c0517b5
 +            CHECK(o.See(0, true, n) == -1);
 +        }
 +        G::AbilitySeen sign; const u32 Sgn = 0x7A0000, Win = Scr + B::AbilityWin; const auto words = [&](int side, const std::string &say, bool tag) { const u32 p = Sgn + 0x1000 * (side + 1), w = p + 0x800; put(Sgn + 0x400 + 4 * B::AbilityPane[side], p, 4); put(p + 0xD4, w, 4); int k = 0; if (tag) { put(w, 0x10, 2); put(w + 2, 2, 2); put(w + 4, 0, 2); put(w + 6, 0xFF00, 2); k = 4; } for (char ch : say) put(w + 2 * k++, (u8)ch, 2); put(w + 2 * k, 0, 2); put(p + 0xFA, k, 2); };
-+        put(Win, Base + B::VtAbilityWin, 4); put(Win + 0x14, Sgn, 4); put(Sgn + 4, Sgn + 0x100, 4); put(Sgn + 0x100 + 0xC8, Sgn + 0x400, 4); put(Win + B::AbilityOn, 0, 2);
++        put(Win, Base + B::VtAbilityWin, 4); put(Win + 0x14, Sgn, 4); put(Sgn + 4, Sgn + 0x100, 4); put(Sgn + 0x100 + 0xC8, Sgn + 0x400, 4); put(Sgn + 0x100 + 0xBC, Sgn + 0x300, 4); put(Sgn + 0x308, Sgn + 0x320, 4); put(Sgn + 0x320, 0x400, 4); put(Win + B::AbilityOn, 0, 2);
 +        words(0, "Gardevoir's Synchronize", true); words(1, "Pikachu's Static", false);
 +        CHECK(G::ReadAbility(read, Base, Scr, sign) && !sign.up[0] && !sign.up[1] && sign.layout == Sgn + 0x100);
 +        put(Win + B::AbilityOn + 1, 1, 1); CHECK(G::ReadAbility(read, Base, Scr, sign) && !sign.up[0] && sign.up[1] && std::string(sign.text[1]) == "Pikachu's Static");
@@ -97253,20 +97318,27 @@ index 0000000..7551803
 +    }
 diff --git a/plugin/tests/gen6_save_cases.inc b/plugin/tests/gen6_save_cases.inc
 new file mode 100644
-index 0000000..fbcdc06
+index 0000000..58761b8
 --- /dev/null
 +++ b/plugin/tests/gen6_save_cases.inc
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,59 @@
 +    {   // The save screen (Gen6Save.hpp): its card, message and answers, made up the way its own code leaves them.
 +        namespace S = G::SaveAt; namespace P = G::PcAt; std::map<u32, u8> m; u16 room[G::TalkRoom];
 +        const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
 +        const G::MemRead read = [&](u32 a, void *d, u32 n) { if (m.find(a) == m.end()) return h.mem.Read(a, d, n); for (u32 i = 0; i < n; i++) { const auto f = m.find(a + i); ((u8 *)d)[i] = f == m.end() ? 0 : f->second; } return true; };
 +        const u32 Base = 0xB00000, Main = 0x900000, Pi = 0x901000, Ut = 0x902000, La = 0x903000, Pr = 0x904000, Txt = 0x905000, An = 0x906000, Li = 0x907000, Ce = 0x908000, Lay = 0x910000, Pane = 0x920000;
 +        put(Main, Base + S::VtMain, 4); put(Main + S::Pictures, Pi, 4); put(Main + S::Answers, 0, 4); put(Pi, Base + S::VtPictures, 4); put(Pi + S::Util, Ut, 4); put(Ut + P::Layouts, La, 4); put(Ut + P::Printer, Pr, 4);
-+        put(La, Lay, 4); put(Lay + 4, Lay + 0x100, 4); put(Lay + 0x100 + P::Panes, Lay + 0x400, 4); put(Lay + 0x100 + P::PaneInfo, Lay + 0x300, 4); put(Lay + 0x308, Lay + 0x320, 4); put(Lay + 0x320, S::All, 4);
++        put(La, Lay, 4); put(Lay + 4, Lay + 0x100, 4); put(Lay + 0x100 + P::Panes, Lay + 0x4000, 4); put(Lay + 0x100 + P::PaneInfo, Lay + 0x300, 4); put(Lay + 0x308, Lay + 0x320, 4); put(Lay + 0x320, S::All, 4);
 +        const auto pane = [&](u32 k) { return Pane + 0x400 * k; };
 +        const auto say = [&](u32 k, const std::string &w) { const u32 p = pane(k); for (size_t i = 0; i < w.size(); i++) put(p + 0x200 + 2 * i, (u8)w[i], 2); put(p + 0x200 + 2 * w.size(), 0, 2); put(p + P::PaneLong, (u32)w.size(), 2); };
-+        for (u32 k = 0; k < S::All; k++) { put(Lay + 0x400 + 4 * k, pane(k), 4); put(pane(k) + P::PaneFlags, 1, 1); put(pane(k) + P::PaneText, pane(k) + 0x200, 4); put(pane(k) + P::PaneLong, 0, 2); }
++        for (u32 k = 0; k < S::All; k++) { put(Lay + 0x4000 + 4 * k, pane(k), 4); put(pane(k) + P::PaneFlags, 1, 1); put(pane(k) + P::PaneText, pane(k) + 0x200, 4); put(pane(k) + P::PaneLong, 0, 2); }
++        // As this screen is built: no list of its panes by number, only the tree, each by its name (the number in base 36).
++        const u32 Root = Lay + 0x8000; put(Lay + 0x100 + P::Panes, 0, 4); put(Lay + 0x100 + P::Root, Lay + 0x200, 4); put(Lay + 0x200 + P::Root, Root, 4);
++        {   const auto ring = [&](u32 p) { for (u32 i = 0; i < 0xC8; i++) if (m.find(p + i) == m.end()) put(p + i, 0, 1); put(p + 0x14, p + 0x14, 4); put(p + 0x18, p + 0x14, 4); };
++            const auto word = [&](u32 p) { u32 v = 0; read(p, &v, 4); return v; }; ring(Root); put(Root + 0xB8, 'R', 1);
++            for (u32 k = 0; k < S::All; k++) { const char *const d = "0123456789abcdefghijklmnopqrstuvwxyz"; const char name[3] = { k >= 36 ? d[k / 36] : d[k], k >= 36 ? d[k % 36] : '\0', 0 };
++                ring(pane(k)); for (int i = 0; i < 16; i++) put(Lay + 0x324 + 0x20 * k + i, 0, 1); for (int i = 0; i < 2; i++) { put(pane(k) + 0xB8 + i, (u8)name[i], 1); put(Lay + 0x324 + 0x20 * k + i, (u8)name[i], 1); }
++                const u32 over = k % 7 == 0 ? Root : pane(k - k % 7), head = over + 0x14, last = word(head + 4), me = pane(k) + 4; put(me, head, 4); put(me + 4, last, 4); put(last, me, 4); put(head + 4, me, 4); } }
 +        say(S::Place, "Oldale Town"); say(0x0C, "Jan. 1, 2027"); say(0x0E, "14"); say(0x10, ":"); say(0x12, "05"); say(0x14, "Badges"); say(0x16, "0"); say(0x1A, "Pok\xE9""dex"); say(0x1C, " 12"); say(0x20, "Play Time"); say(0x22, "  1"); say(0x24, ":"); say(0x26, "28");
 +        say(0x36, "Last saved on"); say(0x2E, "Dec. 31, 2026"); say(0x30, "22"); say(0x32, ":"); say(0x34, "41");
 +        const auto type = [&](const std::string &w, int shown, int step) { namespace T = G::TalkAt; put(Pr, G::Addr::VtMsgWin, 4); for (u32 i = 4; i < 0x80; i++) put(Pr + i, 0, 1); put(Pr + T::Text, Txt, 4); put(Txt + 4, Txt + 0x100, 4); put(Txt + 8, 0x200, 2); put(Txt + 10, (u32)w.size(), 2); for (size_t i = 0; i < w.size(); i++) put(Txt + 0x100 + 2 * i, (u8)w[i], 2); put(Txt + 0x100 + 2 * w.size(), 0, 2); put(Pr + T::Rows, 2, 1); put(Pr + T::Lines, 1, 1); put(Pr + T::Step, step, 1); put(Pr + T::Offset, shown, 4); };
@@ -97274,6 +97346,10 @@ index 0000000..fbcdc06
 +        type("Would you like to save your progress?", 11, 4); G::SaveSeen sv;
 +        CHECK(G::ReadSave(read, Main, sv, room) && sv.up && sv.place == "Oldale Town" && sv.when == "Jan. 1, 2027 14:05" && sv.rows.size() == 4 && !sv.list.up && str(sv.talk.line[0]) == "Would you like to save your progress?" && sv.talk.shown[0] == 11 && !sv.talk.waiting);
 +        CHECK(sv.rows[0].value == "0" && sv.rows[1].name == "Pok\u00e9dex" && sv.rows[1].value == "12" && sv.rows[2].value == "1:28" && sv.rows[3].value == "Dec. 31, 2026 22:41");
++        {   // With a list it is used, and says the same; one that leads nowhere, or a tree that bites its tail, is no save screen.
++            G::SaveSeen with; put(Lay + 0x100 + P::Panes, Lay + 0x4000, 4); CHECK(G::ReadSave(read, Main, with, room) && with.rows == sv.rows && with.place == sv.place && with.when == sv.when); put(Lay + 0x100 + P::Panes, 0, 4);
++            put(Lay + 0x200 + P::Root, 0, 4); CHECK(!G::ReadSave(read, Main, with, room) && std::string(with.why) == "its panes"); put(Lay + 0x200 + P::Root, Root, 4);
++            u32 first = 0; read(Root + 0x14, &first, 4); u32 after = 0; read(first, &after, 4); put(first, first, 4); CHECK(!G::ReadSave(read, Main, with, room)); put(first, after, 4); CHECK(G::ReadSave(read, Main, with, room)); }
 +        // Before the Pokedex; and once saved the last time goes.
 +        put(pane(0x1A) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3); put(pane(0x1A) + P::PaneFlags, 1, 1); put(pane(S::LastTime) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3 && sv.rows.back().name == "Play Time"); put(pane(S::LastTime) + P::PaneFlags, 1, 1);
 +        // The window closed: no message. The answers.
@@ -97720,7 +97796,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..521ae9b
+index 0000000..c29266b
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -97744,8 +97820,8 @@ index 0000000..521ae9b
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.2", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.2", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.3", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.3", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
