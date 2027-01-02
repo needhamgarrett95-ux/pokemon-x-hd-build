@@ -2093,16 +2093,16 @@ index 0000000..7852662
 +}
 diff --git a/plugin/Includes/Gen6Title.hpp b/plugin/Includes/Gen6Title.hpp
 new file mode 100644
-index 0000000..cd888ab
+index 0000000..14bd255
 --- /dev/null
 +++ b/plugin/Includes/Gen6Title.hpp
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,67 @@
 +#pragma once
 +
 +// The mods' own start screens, Project Delta (Alpha Sapphire) and Project Helix (X), over the game's opening and title: a painted
 +// sky, the name, its emblem, "Press Start". The game runs on behind it; START and A go to it, and are pressed again for the
-+// player until its menu is there (its opening and its title want one each). First a short splash, in which the game's opening film
-+// is skipped and its title sent on to its logo; then that title itself, live, with ours round it. Can it not be read, a page of our own. Pictures: art/ui/region-*/t_*, made by
++// player until its menu is there (its opening and its title want one each). First the sky and the name, while the
++// game's opening film is skipped; then its title itself, live, with ours round it. Can it not be read, a page of our own. Pictures: art/ui/region-*/t_*, made by
 +// tools/title-art. Docs: ALPHA-SAPPHIRE.md, "The start screen". Pure, as Gen6Talk.hpp.
 +
 +#include <string>
@@ -2118,21 +2118,19 @@ index 0000000..cd888ab
 +    namespace TitleAt       // in DllTitle.cro; View, State .. in its own drawing object
 +    {
 +#if SD_GEN6 == 1
-+        static const u32 VtTitle = 0x1F320, VtFilm = 0x1F2DC, VtFilmBase = 0x1F2A8, VtView = 0x1F310, View = 0x20, State = 0x70, Top = 0x98, Bottom = 0x9C, Scene = 0x60;
-+        // The frames where its logo stands: where the game goes by itself when START is pressed during its opening.
-+        static const u32 LogoTop = 0xBD6, LogoBottom = 0xD7A;
++        static const u32 VtTitle = 0x1F320, VtFilm = 0x1F2DC, VtFilmBase = 0x1F2A8, VtView = 0x1F310, VtScene = 0x1F280, View = 0x20, State = 0x70, Top = 0x98, Scene = 0x60, End = 0xBD6;
 +#else
-+        static const u32 VtTitle = 0x1E354, VtFilm = 0x1E310, VtFilmBase = 0x1E2DC, VtView = 0x1E344, View = 0x20, State = 0x5C, Top = 0x84, Bottom = 0, Scene = 0x50;
-+        static const u32 LogoTop = 0x7D0, LogoBottom = 0;
++        static const u32 VtTitle = 0x1E354, VtFilm = 0x1E310, VtFilmBase = 0x1E2DC, VtView = 0x1E344, VtScene = 0x1E2B4, View = 0x20, State = 0x5C, Top = 0x84, Scene = 0x50, End = 0x7D0;
 +#endif
 +        static const u32 Runs = 3, Playing = 0x28;      // State: waiting for START; of Scene: its film of models isn't over
++        // Top counts that film's frames; from End on it fades to black (START sends it there, too).
++        static const u32 FilmScene = 0x44, FilmState = 0xA49;       // the opening film: 1 it plays, 2 it fades, 3 over
 +    }
 +    struct TitleSeen
 +    {
 +        bool film = false, title = false;       // which of the module's two screens runs
-+        bool early = false;                     // it runs, its logo isn't there yet: send it on (TitleAt::Top, Bottom of `view`)
-+        bool logo = false;                      // the logo stands and moves
-+        u32 view = 0;
++        bool plays = false;                     // the film can be skipped now
++        bool logo = false;                      // the title's own picture stands
 +    };
 +    TitleSeen ReadTitle(const MemRead &read, u32 proc);
 +
@@ -2150,7 +2148,7 @@ index 0000000..cd888ab
 +        static UI::Rect Area(void);
 +        void Draw(UI::Canvas &canvas, u64 now, const char *version) const;
 +
-+        static const u64 Repeat = 1000, Held = 60, Patience = 12000, Fade = 450, Loading = 12000, Reveal = 1200, Glide = 750, Wait = 7000, Grace = 1500;
++        static const u64 Repeat = 1000, Held = 60, Patience = 12000, Fade = 450, Loading = 20000, Reveal = 1200, Glide = 750, Wait = 7000, Grace = 1500;
 +    private:
 +        // Where the name stands and how far the sky is open for the game's picture; it glides from one to the next.
 +        enum Place { Full, Live, Menu };
@@ -2633,7 +2631,7 @@ index 29d5f8f..d8501d2 100644
  { "t_row_624x84", 624, 84, -3, -4, 631, 95 },
  { "t_seat", 90, 90, 3, 3, 84, 84 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..44aaff9 100644
+index 2fd9395..ddc5f2a 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2647,11 +2645,11 @@ index 2fd9395..44aaff9 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.16.1
++SAPPHIRE_VERSION ?= 0.16.2
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.14.1
++SAPPHIRE_VERSION ?= 0.14.2
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -6101,10 +6099,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..f0c98d7
+index 0000000..ef9742e
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1997 @@
+@@ -0,0 +1,2025 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -6660,7 +6658,6 @@ index 0000000..f0c98d7
 +    static G::MapPage s_map;                // round the game's map of the region
 +    static G::Title s_title;                // our own start screen
 +    static std::atomic<bool> s_titleDraws(false);
-+    static std::atomic<bool> s_early(false), s_framed(false);      // the start is far enough to draw; our own frames run
 +    static G::Start s_start;                // the menu after the title
 +    static G::SaveCard s_save;              // the save screen's card; its words go by s_talk
 +    static G::Bars s_bars;                  // a battle's HP bars, each on a layer of its own
@@ -6781,38 +6778,35 @@ index 0000000..f0c98d7
 +        s_lock.Unlock();
 +    }
 +
-+    static void TitleOnScreen(const Screen &screen)
++    // Draws the sky's list and shows it. With s_lock held: by the screen's callback, or (the game's film makes no such
++    // frames) by TitleThread, with a screen of its own making. Nothing is drawn into it: the list is the app's.
++    static void TitleSheet(const UI::Surface &fb, bool on)
 +    {
 +        static UI::Layer s_sheet;
 +        static bool s_on = false;
-+        // Before the first frame of ours: the sky as soon as the app draws for us, whatever the game has begun to show.
-+        if (!s_framed.load(std::memory_order_relaxed) && s_early.load(std::memory_order_relaxed) && XMenuStyledOn() && s_lock.TryLock() == 0)
-+        {
-+            s_title.Step("", true, false, osGetTime());
-+            s_titleDraws.store(s_title.Shown(), std::memory_order_relaxed);
-+            s_lock.Unlock();
-+        }
-+        const bool on = s_titleDraws.load(std::memory_order_relaxed) && UI::Record::HostActive();
++        static u64 s_drawnAt = 0;
 +        if (!on && !s_on) return;
-+        const UI::Surface fb = SurfaceFromScreen(screen);
-+        if (s_lock.TryLock() != 0) { if (s_on) s_sheet.Present(fb); return; }
 +        UiInitFont();
-+        if (!on || !s_title.Shown()) { s_sheet.Hide(); s_on = false; }
-+        else
++        if (!on || !s_title.Shown()) { s_sheet.Hide(); s_on = false; return; }
++        if (!s_on || !s_sheet.Matches(fb)) s_sheet.Setup(fb, G::Title::Area(), 0, nullptr, 0);
++        // Every frame while it glides, else half of them: the phone has the game's start to do.
++        const u64 now = osGetTime();
++        if (!s_on || s_title.Moving(now) || now >= s_drawnAt + 32)
 +        {
-+            if (!s_on || !s_sheet.Matches(fb)) s_sheet.Setup(fb, G::Title::Area(), 0, nullptr, 0);
-+            // Every frame while it glides, else half of them: the phone has the game's start to do.
-+            static u64 s_drawnAt = 0;
-+            const u64 now = osGetTime();
-+            if (!s_on || s_title.Moving(now) || now >= s_drawnAt + 32)
-+            {
-+                s_drawnAt = now;
-+                UI::Canvas canvas = s_sheet.Begin();
-+                s_title.Draw(canvas, now, VERSION_TEXT(STARS_SAPPHIRE_VERSION));
-+            }
-+            s_on = true;
-+            s_sheet.Present(fb);
++            s_drawnAt = now;
++            UI::Canvas canvas = s_sheet.Begin();
++            s_title.Draw(canvas, now, VERSION_TEXT(STARS_SAPPHIRE_VERSION));
 +        }
++        s_on = true;
++        s_sheet.Present(fb);
++    }
++    static std::atomic<u32> s_shownAt(0), s_framedAt(0);        // ms: the callback and our frame ran last
++    static bool TitleOn(void) { return s_titleDraws.load(std::memory_order_relaxed) && UI::Record::HostActive(); }
++    static void TitleOnScreen(const Screen &screen)
++    {
++        s_shownAt.store((u32)osGetTime(), std::memory_order_relaxed);
++        if (s_lock.TryLock() != 0) return;
++        TitleSheet(SurfaceFromScreen(screen), TitleOn());
 +        s_lock.Unlock();
 +    }
 +
@@ -6923,14 +6917,16 @@ index 0000000..f0c98d7
 +
 +    static u32 s_sceneAt = 0;       // the running GameProc
 +
-+    static std::string SceneName(void)
++    static std::string SceneAt(u32 &at);
++    static std::string SceneName(void) { return SceneAt(s_sceneAt); }
++    static std::string SceneAt(u32 &at)
 +    {
-+        s_sceneAt = 0;
++        at = 0;
 +        u32 manager = 0, procs = 0, entry = 0, scene = 0, vtable = 0;
 +        if (!Process::Read32(G::Addr::GameManager, manager) || manager == 0 || !Process::Read32(manager + 0x14, procs) || procs == 0
 +            || !Process::Read32(procs + 0x10, entry) || entry == 0 || !Process::Read32(entry + 0x0C, scene) || scene == 0 || !Process::Read32(scene, vtable))
 +            return "";
-+        s_sceneAt = scene;
++        at = scene;
 +        return CroModuleName(CroModuleOf(vtable));
 +    }
 +
@@ -7469,7 +7465,7 @@ index 0000000..f0c98d7
 +    static void TitleFrame(const std::string &scene, u64 now)
 +    {
 +        static bool s_touching = false, s_pressing = false, s_was = false;
-+        s_framed.store(true, std::memory_order_relaxed);
++        s_framedAt.store((u32)now, std::memory_order_relaxed);
 +        const bool able = UI::Record::HostActive() && UI::Record::HostDrawsSlices() && XMenuStyledOn();
 +        u32 tx = 0, ty = 0;
 +        const bool touching = s_title.Waits() && CaptureRealTouch(tx, ty), tap = touching && !s_touching && UI::Record::HostTapsOnPicture();
@@ -7485,12 +7481,7 @@ index 0000000..f0c98d7
 +            seen = G::ReadTitle(G::GameMemory, s_sceneAt);
 +            static int s_told = -1;
 +            const int is = seen.film ? 1 : seen.logo ? 3 : seen.title ? 2 : 0;
-+            if (is != s_told) { s_told = is; Log(is == 1 ? "title: film" : is == 2 ? "title: starting" : is == 3 ? "title: logo" : "title: can't be read"); }
-+            if (seen.early)
-+            {
-+                if (G::TitleAt::Bottom != 0) *(volatile u32 *)(seen.view + G::TitleAt::Bottom) = G::TitleAt::LogoBottom;
-+                *(volatile u32 *)(seen.view + G::TitleAt::Top) = G::TitleAt::LogoTop;
-+            }
++            if (is != s_told) { s_told = is; Log(is == 1 ? "title: film" : is == 2 ? "title: its own" : is == 3 ? "title: logo" : "title: can't be read"); }
 +        }
 +        bool hold;
 +        {
@@ -7504,6 +7495,41 @@ index 0000000..f0c98d7
 +        if (s_was != s_title.Shown()) { s_was = s_title.Shown(); Log(s_was ? "start screen: ours" : "start screen: over"); }
 +        s_titleDraws.store(s_title.Shown(), std::memory_order_relaxed);
 +    }
++    // The game's start on a clock of its own: its opening film makes none of the frames that the framework hands on, so for as
++    // long as there are none the sky moves and the film is skipped from here. Started before anything else of the game runs.
++    static void TitleThread(void *)
++    {
++        bool pressing = false, past = false;
++        while (true)
++        {
++            u32 at = 0;
++            const std::string scene = SceneAt(at);
++            const bool title = scene == "DllTitle";
++            if (title) past = false; else if (!scene.empty()) past = true;
++            const u64 now = osGetTime();
++            const bool mine = !past && (u32)now - s_framedAt.load(std::memory_order_relaxed) > 120;
++            if (mine)
++            {
++                const bool able = UI::Record::HostActive() && UI::Record::HostDrawsSlices() && XMenuStyledOn();
++                const G::TitleSeen seen = title ? G::ReadTitle(G::GameMemory, at) : G::TitleSeen();
++                Lock lock(s_lock);
++                const bool hold = s_title.Step(scene, able, false, now, seen);
++                if (hold || pressing) ButtonsActionSet(hold ? (u32)Key::Start : 0u);
++                pressing = hold;
++                s_titleDraws.store(s_title.Shown(), std::memory_order_relaxed);
++                if ((u32)now - s_shownAt.load(std::memory_order_relaxed) > 60)
++                {
++                    static u8 s_none[4];
++                    UI::Surface fb = {};
++                    fb.origin = s_none; fb.stepX = 720; fb.stepY = -3; fb.format = UI::PixelFormat::BGR8; fb.width = 400; fb.height = 240;
++                    TitleSheet(fb, TitleOn());
++                }
++            }
++            else if (pressing) { ButtonsActionSet(0); pressing = false; }
++            svcSleepThread((past ? 250LL : 15LL) * 1000000LL);
++        }
++    }
++
 +    static void StartFrame(const G::Flow::In &in, bool window, u64 now)
 +    {
 +        static G::StartSeen s_seen;
@@ -8038,7 +8064,6 @@ index 0000000..f0c98d7
 +        XMenuInstallStyles();
 +
 +        StartPanel(PanelMode::Off, s_game->offsets.gxDisplayTransfer.address, s_game->offsets.gxTextureCopy.address);
-+        s_early.store(true, std::memory_order_relaxed);
 +        Log(UI::StartGpuQuad(s_game->offsets.gxDisplayTransfer.address));
 +#if SD_GEN6 == 2
 +        StartContinue();        // early: before the title screen's Continue can be pressed
@@ -8049,6 +8074,7 @@ index 0000000..f0c98d7
 +        report.clear();
 +        StartButtons(s_game->offsets.hidPadRead.address, report);
 +        Log(report);
++        Log(threadCreate(TitleThread, nullptr, 0x8000, 0x2E, -2, true) != nullptr ? "start: on its own clock" : "start: no thread");
 +        if (differs != 0 || !buffer)
 +            Log(differs != 0 ? Utils::Format("the game's code differs at %08lX: the HD menus stay off, the window works", differs) : std::string("no memory for the HD menus"));
 +        else
@@ -8104,10 +8130,10 @@ index 0000000..f0c98d7
 +}
 diff --git a/plugin/Sources/Gen6Map.cpp b/plugin/Sources/Gen6Map.cpp
 new file mode 100644
-index 0000000..bafd07a
+index 0000000..c3b6a98
 --- /dev/null
 +++ b/plugin/Sources/Gen6Map.cpp
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,479 @@
 +// The region's map in HD (Gen6Map.hpp).
 +
 +#include "Gen6Map.hpp"
@@ -8224,6 +8250,9 @@ index 0000000..bafd07a
 +            n.x = o.x + n.x * o.kx; n.y = o.y + n.y * o.ky; n.kx *= o.kx; n.ky *= o.ky;
 +            n.on = n.on && o.on;
 +        }
++        // The layout's root is where the game puts the whole screen among its two (0, -290 for the lower one): not a place on
++        // it. The game's own question where a pane is leaves it out as well.
++        else { n.x = n.y = 0.f; n.kx = n.ky = 1.f; }
 +        return true;
 +    }
 +    MapDrawn::Box MapReader::Where(const Node &n) const { MapDrawn::Box b; b.x = n.x; b.y = n.y; b.w = n.w * std::fabs(n.kx); b.h = n.h * std::fabs(n.ky); b.on = n.on; return b; }
@@ -11445,10 +11474,10 @@ index 0000000..0223ec6
 +}
 diff --git a/plugin/Sources/Gen6Title.cpp b/plugin/Sources/Gen6Title.cpp
 new file mode 100644
-index 0000000..faa6214
+index 0000000..56d2b35
 --- /dev/null
 +++ b/plugin/Sources/Gen6Title.cpp
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,248 @@
 +// The mods' own start screens (Gen6Title.hpp).
 +
 +#include "Gen6Title.hpp"
@@ -11497,13 +11526,18 @@ index 0000000..faa6214
 +        const auto module = [&](u32 vt) { return table > vt && word(table - vt + 0x80, magic) && (magic == 0x44584946 || magic == 0x304F5243); };     // "FIXD" once it is loaded, "CRO0" in the file
 +        out.film = module(TitleAt::VtFilm) || module(TitleAt::VtFilmBase);
 +        out.title = !out.film && module(TitleAt::VtTitle);
++        if (out.film)
++        {
++            u8 step = 0;
++            const bool known = word(proc + TitleAt::FilmScene, scene) && word(scene, its) && (module(TitleAt::VtFilm) ? its == table - TitleAt::VtFilm + TitleAt::VtScene : its == table - TitleAt::VtFilmBase + TitleAt::VtScene);
++            out.plays = known && read(scene + TitleAt::FilmState, &step, 1) && step == 1;
++            return out;
++        }
 +        if (!out.title) return out;
 +        const u32 base = table - TitleAt::VtTitle;
 +        if (!word(proc + TitleAt::View, view) || !word(view, its) || its != base + TitleAt::VtView || !word(view + TitleAt::State, state) || !word(view + TitleAt::Top, frame) || !word(view + TitleAt::Scene, scene)) return out;
-+        out.view = view;
-+        if (state != TitleAt::Runs || frame > 1000000 || scene < 0x1000 || !read(scene + TitleAt::Playing, &playing, 1)) return out;
-+        out.early = frame < TitleAt::LogoTop;
-+        out.logo = frame >= TitleAt::LogoTop + 12 && playing != 0;
++        if (state != TitleAt::Runs || scene < 0x1000 || !read(scene + TitleAt::Playing, &playing, 1)) return out;
++        out.logo = frame >= 30 && frame + 20 < TitleAt::End && playing != 0;
 +        return out;
 +    }
 +
@@ -11570,7 +11604,7 @@ index 0000000..faa6214
 +        if ((title || now >= m_at + Loading) && !m_ready) { m_ready = true; m_readyAt = now; }
 +        if (pressed && m_ready && (m_pressAt == 0 || now > m_pressAt + Patience)) m_pressAt = now;
 +        // The film: START ends it, as the player's would.
-+        if (seen.film) return (now - m_at) % 700 < Held;
++        if (seen.film) return seen.plays && (now - m_at) % 700 < 2 * Held;
 +        // Nothing moves on, and it isn't the title: what stands there is for the player to see.
 +        if (none && m_pressAt != 0 && now >= m_pressAt + Patience) { m_past = true; m_leftAt = now; return false; }
 +        // Their own press went through to the game; from then on once a second, until its menu comes.
@@ -277850,10 +277884,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..a649d0b
+index 0000000..006856d
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,312 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -277987,11 +278021,14 @@ index 0000000..a649d0b
 +`DllStartMenu` is there. A tap is START. The pictures are in `art/ui/region-*/t_*`: the skies painted from the project's own concepts, the lettering and
 +emblems drawn by `tools/title-art/art.py` (Montserrat Black, OFL).
 +
-+One scene from the first moment to the menu: the sky, the name (`Title::Pose`: full, live, menu) glides between its places. Meanwhile the opening film
-+(`MovieProc`) is ended with START and the title's (`TitleProc` `+0x20` -> its drawing object) frame counters are set to where the game itself sends them when
-+START is pressed (`Gen6Title.hpp`, `TitleAt`). Then the sky opens over the game's own title; its edge (`t_*_f?`, `tools/title-art/frame.py`) is the same painting.
-+In `DllStartMenu` the sky stays behind the card. Whatever can't be read: the closed sky. A module in memory has "FIXD" at `+0x80`, not the file's "CRO0".
-+The app looks for the record block once in 60 frames, so `UI::Record::Init` runs first of all, and the layer's callback starts the sky before the first frame.
++One scene from the first moment to the menu: the sky, the name (`Title::Pose`: full, live, menu) glides between its places. The opening film (`MovieProc`) makes
++no frames that CTRPF hands on: neither the screen's callback nor our frame runs while it plays. So `TitleThread` (Gen6Main.cpp) steps and shows the sky and skips
++the film (START, while its state `+0x44` -> `+0xA49` is 1) for as long as those two are silent. The app needs no frame of the game to draw a list.
++Then the sky opens over the game's own title (`TitleProc`, `Gen6Title.hpp`, `TitleAt`) until shortly before its end: START sends its frame counter to `End`, where
++it fades to black, so that isn't where its logo stands. Its edge (`t_*_f?`, `tools/title-art/frame.py`) is the same painting. In `DllStartMenu` the sky stays
++behind the card. Whatever can't be read: the closed sky. A module in memory has "FIXD" at `+0x80`, not the file's "CRO0".
++
++**Layouts:** the root pane of a lower screen's layout stands at (0, -290). The game's own "where is this pane" leaves the root out; so does `MapReader`.
 +
 +## The start menu
 +
@@ -278901,7 +278938,7 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_map_cases.inc b/plugin/tests/gen6_map_cases.inc
 new file mode 100644
-index 0000000..42f7fb4
+index 0000000..74d7f6b
 --- /dev/null
 +++ b/plugin/tests/gen6_map_cases.inc
 @@ -0,0 +1,63 @@
@@ -278937,13 +278974,13 @@ index 0000000..42f7fb4
 +                if (over != 0) { const u32 head = over + 0x14, last = word(head + 4), me = p + 4; put(me, head, 4); put(me + 4, last, 4); put(last, me, 4); put(head + 4, me, 4); } return p; };
 +            const auto base36 = [](u32 n) { const char *d = "0123456789abcdefghijklmnopqrstuvwxyz"; std::string r(1, d[n % 36]); for (n /= 36; n; n /= 36) r.insert(r.begin(), d[n % 36]); return r; };
 +            put(Pi + M::View, Vw, 4); put(Vw, Base + M::VtView, 4); put(Vw + M::Util, Vu, 4); put(Vu + P::Layouts, Vl, 4); put(Vl, Va, 4); put(Va + 4, Va + 0x100, 4); put(Va + 0x100 + P::Root, Vi, 4); put(Vi + P::Root, Rt, 4);
-+            const u32 root = pane2(0, "RootPane", 0, 0, 320, 240, true), o = pane2(root, "oo", 0, 0, 30, 30, true), w = pane2(o, "ww", 0, 0, 10, 10, true), pic = pane2(w, "0", 0, 15, SD_GEN6 == 1 ? 380.f : 320.f, SD_GEN6 == 1 ? 270.f : 210.f, true), all = pane2(w, "ss", 0, 15, 320, 210, true); (void)pic;
++            const u32 root = pane2(0, "RootPane", 0, -290, 320, 240, true), o = pane2(root, "oo", 0, 0, 30, 30, true), w = pane2(o, "ww", 0, 0, 10, 10, true), pic = pane2(w, "0", 0, 15, SD_GEN6 == 1 ? 380.f : 320.f, SD_GEN6 == 1 ? 270.f : 210.f, true), all = pane2(w, "ss", 0, 15, 320, 210, true); (void)pic;
 +            struct Real { const char *name; float x, y, w, h; }; static const Real reals[] = {
 +#include "gen6_map_places.inc"
 +            };
 +            int n = 0; u32 first = 0; for (const Real &r : reals) { const u32 b = pane2(all, r.name, r.x, r.y - 15.f, r.w, r.h, true); pane2(b, "q" + std::to_string(3 * n), 0, 0, 11, 11, SD_GEN6 == 1); const u32 v = pane2(b, "q" + std::to_string(3 * n + 1), 0, 0, 11, 11, n % 3 == 0); pane2(b, "q" + std::to_string(3 * n + 2), 0, 0, 11, 11, false); if (n == 1) first = v; n++; }
 +            const u32 arrow = pane2(o, base36(M::Arrow), SD_GEN6 == 1 ? 64.f : 6.f, SD_GEN6 == 1 ? 63.f : 42.f, 20, 20, true); pane2(o, base36(M::You), SD_GEN6 == 1 ? -107.f : 52.f, SD_GEN6 == 1 ? -15.f : -48.f, 20, 20, true); if (M::Zoom != 0) pane2(o, base36(M::Zoom), 145, 105, 30, 30, true);
-+            CHECK(finder.Read(read, Base, Pi, map) && map.ok && (int)map.places.size() == n && map.picture.w > 300.f && map.arrow.on && map.you.on); int been = 0, held = 0; for (const auto &p : map.places) { been += p.been; held += p.at.on && p.at.Holds(map.arrow.x, map.arrow.y); } CHECK(been == (n + 2) / 3 && held >= 1);
++            CHECK(finder.Read(read, Base, Pi, map) && map.ok && map.picture.x == 0.f && map.picture.y == 15.f && map.arrow.y > 0.f && (int)map.places.size() == n && map.picture.w > 300.f && map.arrow.on && map.you.on); int been = 0, held = 0; for (const auto &p : map.places) { been += p.been; held += p.at.on && p.at.Holds(map.arrow.x, map.arrow.y); } CHECK(been == (n + 2) / 3 && held >= 1);
 +            put(first + P::PaneFlags, 1, 1); for (int i = 0; i < 12; i++) CHECK(finder.Read(read, Base, Pi, map)); int more = 0; for (const auto &p : map.places) more += p.been; CHECK(more == been + 1); put(first + P::PaneFlags, 0, 1);
 +            real(w + 0x40, 2.f); real(w + 0x44, 2.f); real(w + 0x28, -120.f); real(w + 0x2C, -60.f); CHECK(finder.Read(read, Base, Pi, map) && map.picture.w > 600.f && map.places[3].at.w > 10.f); static G::MapDrawn s_near; s_near = map; real(w + 0x40, 1.f); real(w + 0x44, 1.f); real(w + 0x28, 0.f); real(w + 0x2C, 0.f);
 +            put(Vw, 7, 4); CHECK(!finder.Read(read, Base, Pi, map) && !map.ok); put(Vw, Base + M::VtView, 4); real(arrow + 0x28, std::nanf("")); CHECK(!finder.Read(read, Base, Pi, map)); real(arrow + 0x28, SD_GEN6 == 1 ? 64.f : 6.f); CHECK(finder.Read(read, Base, Pi, map));
@@ -280550,10 +280587,10 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/plugin/tests/gen6_title_cases.inc b/plugin/tests/gen6_title_cases.inc
 new file mode 100644
-index 0000000..39b6988
+index 0000000..88bb2cc
 --- /dev/null
 +++ b/plugin/tests/gen6_title_cases.inc
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +    {   // Our start screens (Gen6Title.hpp): when they stand, what is pressed for the player, and the picture.
 +        {   G::Title s; u64 t = 5000; const auto run = [&](const char *scene, int frames, bool able = true) { int held = 0; for (int i = 0; i < frames; i++) { t += 17; held += s.Step(scene, able, false, t); } return held; };
 +            CHECK(run("", 120) == 0 && s.Shown() && s.Waits()); CHECK(!s.Step("", true, true, t) && run("", 200) == 0);     // nothing is pressed while it loads
@@ -280562,18 +280599,19 @@ index 0000000..39b6988
 +            CHECK(run("DllTitle", 400) == 0 && s.Waits()); CHECK(run("", 30) == 0 && s.Waits()); run("DllField", 60); CHECK(!s.Shown()); run("", 60); CHECK(!s.Shown());
 +            run("DllTitle", 10); s.Step("DllTitle", true, true, t); held = run("DllTitle", 3000); CHECK(held > 30 && held < 60 && s.Waits()); CHECK(run("DllTitle", 600) == 0);      // its patience ends
 +            {   // A film first, and something that isn't a title at all.
-+                G::Title f; u64 n = 100; int got = 0; for (int i = 0; i < 800; i++) { n += 17; got += f.Step("", true, false, n); } CHECK(got == 0 && f.Waits()); f.Step("", true, true, n); for (int i = 0; i < 300; i++) { n += 17; got += f.Step("", true, false, n); } CHECK(got > 8 && f.Waits());
++                G::Title f; u64 n = 100; int got = 0; for (int i = 0; i < 1300; i++) { n += 17; got += f.Step("", true, false, n); } CHECK(got == 0 && f.Waits()); f.Step("", true, true, n); for (int i = 0; i < 300; i++) { n += 17; got += f.Step("", true, false, n); } CHECK(got > 8 && f.Waits());
 +                for (int i = 0; i < 500; i++) { n += 17; f.Step("", true, false, n); } CHECK(!f.Shown()); for (int i = 0; i < 50; i++) { n += 17; f.Step("DllTitle", true, false, n); } CHECK(f.Waits()); }
 +            CHECK(run("DllTitle", 60, false) == 0 && !s.Shown()); CHECK(run("", 60, false) == 0 && !s.Shown()); }
 +        {   // The title's own objects, made up the way its code leaves them: film, opening, logo.
 +            namespace A = G::TitleAt; const u32 Mod = 0x700000, Proc = 0x900000, Vi = 0x910000, Sc = 0x920000; std::map<u32, u8> m; const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> (8 * i)); };
 +            const G::MemRead read = [&](u32 a, void *to, u32 n) { for (u32 i = 0; i < n; i++) { const auto it = m.find(a + i); if (it == m.end()) return false; ((u8 *)to)[i] = it->second; } return true; };
-+            CHECK(!G::ReadTitle(read, Proc).title); put(Mod + 0x80, 0x44584946, 4); put(Proc, Mod + A::VtFilm, 4); CHECK(G::ReadTitle(read, Proc).film); put(Proc, Mod + A::VtFilmBase, 4); CHECK(G::ReadTitle(read, Proc).film);
-+            put(Proc, Mod + A::VtTitle, 4); G::TitleSeen q = G::ReadTitle(read, Proc); CHECK(q.title && !q.film && !q.early && !q.logo); put(Proc + A::View, Vi, 4); put(Vi, Mod + A::VtView, 4); put(Vi + A::State, 2, 4); put(Vi + A::Top, 50, 4); put(Vi + A::Scene, Sc, 4); put(Sc + A::Playing, 1, 1);
-+            q = G::ReadTitle(read, Proc); CHECK(q.view == Vi && !q.early && !q.logo); put(Vi + A::State, 3, 4); q = G::ReadTitle(read, Proc); CHECK(q.early && !q.logo); put(Vi + A::Top, A::LogoTop, 4); q = G::ReadTitle(read, Proc); CHECK(!q.early && !q.logo); put(Vi + A::Top, A::LogoTop + 30, 4); CHECK(G::ReadTitle(read, Proc).logo);
-+            put(Sc + A::Playing, 0, 1); CHECK(!G::ReadTitle(read, Proc).logo); put(Vi, 5, 4); CHECK(!G::ReadTitle(read, Proc).early);
-+            G::TitleSeen film, soon, logo; film.film = true; soon.title = logo.title = logo.logo = true; G::Title s; u64 t = 100; int held = 0, splash = 0; const auto go = [&](const G::TitleSeen &w, int n) { held = 0; for (int i = 0; i < n; i++) { t += 17; held += s.Step("DllTitle", true, false, t, w); } };
-+            go(film, 200); CHECK(held >= 10 && held < 30); go(soon, 60); CHECK(held == 0 && s.Waits()); go(logo, 2000); CHECK(held == 0 && s.Waits() && !s.Moving(t)); (void)splash;
++            CHECK(!G::ReadTitle(read, Proc).title); put(Mod + 0x80, 0x44584946, 4); put(Proc, Mod + A::VtFilm, 4); CHECK(G::ReadTitle(read, Proc).film && !G::ReadTitle(read, Proc).plays);
++            put(Proc + A::FilmScene, Vi, 4); put(Vi, Mod + A::VtScene, 4); put(Vi + A::FilmState, 0, 1); CHECK(!G::ReadTitle(read, Proc).plays); put(Vi + A::FilmState, 1, 1); CHECK(G::ReadTitle(read, Proc).plays); put(Proc, Mod + A::VtFilmBase, 4); CHECK(G::ReadTitle(read, Proc).plays); put(Vi + A::FilmState, 2, 1); CHECK(G::ReadTitle(read, Proc).film && !G::ReadTitle(read, Proc).plays);
++            put(Proc, Mod + A::VtTitle, 4); G::TitleSeen q = G::ReadTitle(read, Proc); CHECK(q.title && !q.film && !q.logo); put(Proc + A::View, Vi, 4); put(Vi, Mod + A::VtView, 4); put(Vi + A::State, 2, 4); put(Vi + A::Top, 50, 4); put(Vi + A::Scene, Sc, 4); put(Sc + A::Playing, 1, 1);
++            CHECK(!G::ReadTitle(read, Proc).logo); put(Vi + A::State, 3, 4); CHECK(G::ReadTitle(read, Proc).logo); put(Vi + A::Top, 5, 4); CHECK(!G::ReadTitle(read, Proc).logo); put(Vi + A::Top, A::End, 4); CHECK(!G::ReadTitle(read, Proc).logo); put(Vi + A::Top, A::End - 100, 4); CHECK(G::ReadTitle(read, Proc).logo);
++            put(Sc + A::Playing, 0, 1); CHECK(!G::ReadTitle(read, Proc).logo); put(Vi, 5, 4); CHECK(G::ReadTitle(read, Proc).title && !G::ReadTitle(read, Proc).logo);
++            G::TitleSeen film, soon, logo; film.film = film.plays = true; soon.title = logo.title = logo.logo = true; G::Title s; u64 t = 100; int held = 0, splash = 0; const auto go = [&](const G::TitleSeen &w, int n) { held = 0; for (int i = 0; i < n; i++) { t += 17; held += s.Step("DllTitle", true, false, t, w); } };
++            go(film, 200); CHECK(held >= 20 && held < 60); film.plays = false; go(film, 100); CHECK(held == 0); go(soon, 60); CHECK(held == 0 && s.Waits()); go(logo, 2000); CHECK(held == 0 && s.Waits() && !s.Moving(t)); (void)splash;
 +            // Into the menu and back: one sky throughout.
 +            const auto menu = [&](bool card, int n) { for (int i = 0; i < n; i++) { t += 17; CHECK(!s.Step("DllStartMenu", true, false, t, G::TitleSeen(), card)); } }; menu(false, 30); CHECK(s.Shown() && !s.Waits()); menu(true, 400); CHECK(s.Shown() && !s.Waits() && !s.Moving(t)); go(soon, 20); CHECK(s.Shown() && s.Waits() && held == 0); menu(true, 60); menu(false, 200); CHECK(!s.Shown()); menu(true, 2); CHECK(s.Shown() && !s.Waits()); for (int i = 0; i < 60; i++) { t += 17; s.Step("DllField", true, false, t); } CHECK(!s.Shown()); }
 +        const Settings had = GetSettings();
@@ -280744,7 +280782,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..f3e42d4
+index 0000000..b77775c
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -280768,8 +280806,8 @@ index 0000000..f3e42d4
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.1", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.1", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.2", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.2", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
