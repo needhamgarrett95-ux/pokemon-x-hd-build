@@ -3,26 +3,24 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.8.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds the last battle screens in HD:
+**This is 0.9.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
 
-- **Choosing a target** in double, triple and horde battles, with names and HP. A move that hits several lights all of them.
-- **Forgetting a move** for a new one: both moves' type, PP, power and text, then "Forget it".
-- **Which move an Ether restores.**
-- **Triple battles:** the move list, and Shift.
+- **The Pokemon Center PC in HD:** its messages and its list. Deposit, Withdraw and Organize Boxes open the HD Boxes; B goes back to the PC.
+- **The save screen in HD:** the card (place, date, team, badges, Pokedex, play time, last save), the message and Yes / No, all on the top screen.
 
-**Bart:** push this kit to a new branch called `test-0.8.0`, not to main. It takes the place of the build before it.
+**Bart:** push this kit to a new branch called `test-0.9.0`, not to main. It takes the place of the build before it.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. A wild battle as always: text, bars, ability pop-ups, one of each.
-2. Use an Ether on somebody in battle, if you have one: pick the move, by button and by tap.
-3. Level up somebody who knows four moves and learns a fifth: pick one to forget, then once more and say no.
-4. Double, triple and horde battles: whenever you come to one. Pick targets by button and by tap; B goes back.
+1. X menu, Save. The HD card and Yes / No show, no old window. Say No once, then save for real. Restart the game and load it.
+2. Pokemon Center PC: log in, look at the list, move with buttons and by tap.
+3. Deposit one Pokemon, press B back to the PC, then take it out again. Log out, save, restart: it is where you left it.
+4. Organize Items still shows the game's own screen in the window.
 
-If something is missing or stuck: L + R brings the game's own battle screen for that battle. Then a screenshot, please, and `stars-x.log`.
+If something is missing or stuck: L + R brings the game's own bottom screen. Then a screenshot, please, and `stars-x.log`.
 
-Still the game's own in battles: the move list in rotation battles and the turn timer of online battles.
+Not in this build: the Continue / New Game screen after the title.
 
 ## Muse: build it
 

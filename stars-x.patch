@@ -796,10 +796,10 @@ index 0000000..2680d9b
 +}
 diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
 new file mode 100644
-index 0000000..3107179
+index 0000000..473ba84
 --- /dev/null
 +++ b/plugin/Includes/Gen6Dock.hpp
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,67 @@
 +#pragma once
 +
 +// The field panel: a gem at the top left while the player walks. A tap opens the party's HP, live, with three signs that go
@@ -829,6 +829,9 @@ index 0000000..3107179
 +            bool egg = false, ready = false;
 +            bool operator==(const Mon &o) const { return name == o.name && hp == o.hp && max == o.max && icon == o.icon && level == o.level && status == o.status && egg == o.egg && ready == o.ready; }
 +        };
++
++        // The party as its rows show it. False: not readable just now.
++        static bool Look(const MemRead &read, const Library *text, const Pictures &pictures, std::vector<Mon> &team);
 +
 +        void Setup(MemRead read, const Library *text, const Pictures &pictures) { m_read = read; m_text = text; m_pic = pictures; }
 +        void Set(Mode mode) { if (mode != m_mode) { m_mode = mode; m_open = mode == Mode::Open; m_version++; } }
@@ -899,10 +902,10 @@ index 0000000..926a01f
 +}
 diff --git a/plugin/Includes/Gen6Flow.hpp b/plugin/Includes/Gen6Flow.hpp
 new file mode 100644
-index 0000000..8bdd1cd
+index 0000000..044ea67
 --- /dev/null
 +++ b/plugin/Includes/Gen6Flow.hpp
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,203 @@
 +#pragma once
 +
 +// Which of the three shows on a Gen 6 game's top screen: the HD menus, the game's bottom screen in a window, or just
@@ -983,6 +986,7 @@ index 0000000..8bdd1cd
 +            bool toggle = false;        // the player's key for the window (L + R)
 +            bool back = false;          // B
 +            bool saving = false;        // the save screen itself is up (the field's flag for it)
++            bool hdSave = false;        // ours stands for the save screen
 +            bool menuThere = true;      // the field's own bottom screen exists (its X menu, the PokeNav)
 +            std::string scene;
 +        };
@@ -1059,7 +1063,7 @@ index 0000000..8bdd1cd
 +                // Saving, for as long as its screen is there: not while the X menu leaves or comes back around it. Something
 +                // unknown in the field's place, for longer than any of them takes to load: show that too.
 +                m_strange = in.saving || in.menuThere ? 0 : m_strange + 1;
-+                w = in.saving || m_strange > Strange ? Window::Centred : Window::Off;
++                w = (in.saving && !in.hdSave) || m_strange > Strange ? Window::Centred : Window::Off;
 +            }
 +            else if (m_phase == Phase::Field && m_nav) w = Window::Centred;
 +            if (w != m_base) { m_own = false; m_base = w; }
@@ -1084,6 +1088,9 @@ index 0000000..8bdd1cd
 +        void Launched(void) { m_phase = Phase::Launch; m_wait = 0; m_own = false; }
 +        // The PokeNav was asked for: the window stays once the X menu has closed, until B or the key.
 +        void ShowNav(void) { m_nav = true; m_navShown = 0; }
++
++        // The HD Boxes opened from the PC were left: its list is there again at once, without waiting for the beats to stop.
++        void Left(void) { m_phase = Phase::Field; m_steady = 0; m_quiet = Quiet; }
 +
 +        Phase Now(void) const { return m_phase; }
 +        const char *Name(void) const
@@ -1334,6 +1341,67 @@ index 0000000..cd21313
 +    inline bool FieldChoiceTakesTaps(void) { return false; }
 +    inline bool StarsMenuShowing(void) { return false; }
 +}
+diff --git a/plugin/Includes/Gen6Pc.hpp b/plugin/Includes/Gen6Pc.hpp
+new file mode 100644
+index 0000000..6887c09
+--- /dev/null
++++ b/plugin/Includes/Gen6Pc.hpp
+@@ -0,0 +1,55 @@
++#pragma once
++
++// A Pokemon Center's PC (DllPCMenu.cro) in HD: its message and its list go to the same text box and choices as the field's
++// (Gen6Talk.hpp), its storage entries open the HD Boxes. The game's own runs on behind it and decides everything else; what
++// can't be read whole stays the game's, in its window. Docs: ALPHA-SAPPHIRE.md, "The PC".
++// Pure, as Gen6Talk.hpp.
++
++#include "Gen6Talk.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    namespace PcAt
++    {
++        // In the module: the screen's class table (its first word, when it runs) and the table of its steps, 8 bytes each;
++        // `StepWait`, where it waits for a choice, and that step's code. `Deposit`: the first of the three entries for the Boxes.
++        // In code.bin: its buttons' update, once a frame while it waits (the buttons), and that one's first words.
++#if SD_GEN6 == 1
++        static const u32 VtProc = 0x344C, Steps = 0x3010, WaitCode = 0x6F8, Deposit = 5, ButtonsUpdate = 0x34C9E4;
++#else
++        static const u32 VtProc = 0x446C, Steps = 0x4010, WaitCode = 0x6D4, Deposit = 6, ButtonsUpdate = 0x3356DC;
++#endif
++        static const u32 ButtonsCode[4] = { 0xE92D4070, 0xE1A04000, 0xE5D00024, 0xE3500000 };
++        static const u32 StepWait = 5, MostSteps = 0x20;
++        static const u32 Inner = 0x24, Step = 0x18, Work = 0x28;                        // proc -> the one with the steps -> its work
++        static const u32 Pictures = 0x00, Choices = 0x04, Util = 0x08;                  // work -> pictures, choices; pictures -> the 2D parts
++        static const u32 Layouts = 0x1C, Printer = 0x34;                                // of those: 8 bytes a layout (0 top, 1 bottom)
++        static const u32 Panes = 0xC8, PaneInfo = 0xBC;                                 // a layout's work: its panes by number, how many
++        static const u32 Buttons = 0x18, Cursor = 0x1C, CursorPlace = 0x14, Items = 0x20, Count = 0x70, Most = 5;     // 8 bytes an item: button pane, entry
++        // Panes of the top: the message's window, the help for an entry, the two rows a message is typed in; where they stand.
++        static const u32 Window = 0x64, Help = 0x67, Row = 0x69, Row2 = 0x6B, All = 0x6D;
++        static const u32 PaneX = 0x28, PaneY = 0x2C, PaneFlags = 0xB7, PaneText = 0xD4, PaneLong = 0xFA;
++        static const float Away = 1000.f;       // ours shows: the game's stand this much lower
++    }
++
++    struct PcSeen
++    {
++        bool up = false;            // it is the PC, and all of it could be read
++        bool waits = false;         // for a choice
++        bool boxes = false;         // the cursor is on one of the entries for the Boxes
++        u32 buttons = 0;            // the object ButtonsUpdate is called with
++        TalkSeen talk;
++        ListSeen list;
++        struct Pane { u32 at = 0; float y = 0.f; } pane[4];     // of the game's own message, and where the game has it
++    };
++    // `scene`: the running GameProc. `text`: TalkRoom long.
++    bool ReadPc(const MemRead &read, u32 scene, PcSeen &out, u16 *text);
++
++    // The same 2D parts in other screens: a layout's panes by number (`least` of them at least), and a TextBox's words, a row
++    // at a time (`rows`: count x room), the games' tags left out.
++    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, u32 &panes);
++    bool ReadPane(const MemRead &read, u32 pane, u16 *rows, int count, int room);
++}
++}
 diff --git a/plugin/Includes/Gen6Rom.hpp b/plugin/Includes/Gen6Rom.hpp
 new file mode 100644
 index 0000000..9a0660b
@@ -1355,6 +1423,81 @@ index 0000000..9a0660b
 +    RomfsRead RomReader(void);      // the game's RomFS, opened once
 +}
 +namespace UI { namespace Icons { const PokeIconCache *Cache(void); } }
++}
+diff --git a/plugin/Includes/Gen6Save.hpp b/plugin/Includes/Gen6Save.hpp
+new file mode 100644
+index 0000000..f365988
+--- /dev/null
++++ b/plugin/Includes/Gen6Save.hpp
+@@ -0,0 +1,69 @@
++#pragma once
++
++// The save screen (DllReport.cro: the X menu's Save, and wherever else the game asks to save) in HD. It lives on the bottom
++// screen alone: its card is drawn on the picture, its message and Yes / No go to the field's text box and choices
++// (Gen6Talk.hpp). Every word on the card is the game's own, read from its panes. Saving itself stays the game's.
++// Docs: ALPHA-SAPPHIRE.md, "Saving". Pure, as Gen6Talk.hpp.
++
++#include <string>
++#include <vector>
++
++#include "Gen6Dock.hpp"
++#include "Gen6Talk.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    namespace SaveAt
++    {
++        // app::report::MainSystem and its GraphicWork in the module, the same in both games. `HeapsGone` in code.bin is called
++        // with the MainSystem's heaps (+0x58) just before it sets them up and again when it is through.
++        static const u32 VtMain = 0x41EC, VtPictures = 0x4238, Heaps = 0x58, Pictures = 0x38, Answers = 0x3C, Util = 0x5C;
++#if SD_GEN6 == 1
++        static const u32 HeapsGone = 0x360FD0, VtAnswers = 0x5DCE74;
++#else
++        static const u32 HeapsGone = 0x347CB0, VtAnswers = 0x5970E0;
++#endif
++        static const u32 HeapsCode[3] = { 0xE92D4070, 0xE1A04000, 0xE5D00014 };
++        // The answers' list: columns, rows, its rows (0x1C each: there, its words), the cursor.
++        static const u32 Columns = 0x14, Rows = 0x18, Cells = 0x20, Cursor = 0x2C, Cell = 0x1C, CellOn = 0x10, CellText = 0x14;
++        // Panes: the message's window, the last of them, and the words on the card.
++        static const u32 Window = 0x55, All = 0x5C, Place = 0x28, LastTime = 0x3C;
++    }
++
++    struct SaveSeen
++    {
++        struct Row { std::string name, value; bool operator==(const Row &o) const { return name == o.name && value == o.value; } };
++        bool up = false;
++        std::string place, when;
++        std::vector<Row> rows;          // Badges, Pokedex, play time, last saved: what the game shows of them
++        TalkSeen talk;
++        ListSeen list;
++    };
++    // `main`: the MainSystem HeapsGone was called for.
++    bool ReadSave(const MemRead &read, u32 main, SaveSeen &out, u16 *text);
++
++    class SaveCard
++    {
++    public:
++        void Setup(MemRead read, const Library *text, const Pictures &pictures) { m_read = read; m_text = text; m_pic = pictures; }
++        void Step(const SaveSeen &seen, bool on, u64 now);
++        bool Shown(void) const { return m_on; }
++        u32 Version(void) const { return m_version; }
++        bool Moving(u64 now) const { return m_on && now < m_at + 400; }
++        UI::Rect Area(void) const;
++        void Draw(UI::Canvas &canvas, u64 now) const;
++    private:
++        MemRead m_read;
++        const Library *m_text = nullptr;
++        Pictures m_pic;
++        SaveSeen m_seen;
++        std::vector<Dock::Mon> m_team;
++        bool m_on = false;
++        u32 m_version = 0;
++        int m_age = 0;
++        u64 m_at = 0;
++    };
++}
 +}
 diff --git a/plugin/Includes/Gen6Speed.hpp b/plugin/Includes/Gen6Speed.hpp
 new file mode 100644
@@ -1401,10 +1544,10 @@ index 0000000..0ff7e4d
 +}
 diff --git a/plugin/Includes/Gen6Talk.hpp b/plugin/Includes/Gen6Talk.hpp
 new file mode 100644
-index 0000000..7283ae2
+index 0000000..7852662
 --- /dev/null
 +++ b/plugin/Includes/Gen6Talk.hpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,143 @@
 +#pragma once
 +
 +// The field's text box and its choice lists in HD. The game's own run on (its speed, A to go on, what is chosen) and are only
@@ -1455,6 +1598,10 @@ index 0000000..7283ae2
 +    // `text`: room for the game's whole text, TalkRoom long (the game's thread has little stack).
 +    static const int TalkRoom = 1024;
 +    bool ReadTalk(const MemRead &read, u32 window, TalkSeen &out, u16 *text);
++    // The same of any print::MsgWin: what it has typed (Gen6Pc.hpp, Gen6Save.hpp). Waiting only where it asks for A.
++    bool ReadPrinted(const MemRead &read, u32 printer, TalkSeen &out, u16 *text);
++    // A StrBuf's words without the games' tags, `room` with the end; false if it isn't one.
++    bool ReadWords(const MemRead &read, u32 buffer, u16 *out, int room);
 +
 +    // Two people can have a box at once: the one that opened last is in front, the other behind it.
 +    class TalkOrder
@@ -1882,7 +2029,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..830cea9 100644
+index 2fd9395..7699d21 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1896,11 +2043,11 @@ index 2fd9395..830cea9 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.10.0
++SAPPHIRE_VERSION ?= 0.11.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.8.0
++SAPPHIRE_VERSION ?= 0.9.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -1930,7 +2077,7 @@ index 2fd9395..830cea9 100644
 +ifneq ($(SD_GEN6),0)
 +SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp MoveLearnStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
 +                  Buttons.cpp Cursor.cpp Demo.cpp Design.cpp Device.cpp DexStyled.cpp Font.cpp Game.cpp \
-+                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp Gen6Talk.cpp \
++                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Speed.cpp Gen6Stubs.cpp Gen6Talk.cpp \
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
 +                  PartyMenu.cpp PartyStyled.cpp PerfGate.cpp PlateKit.cpp PokeIcons.cpp PokedexList.cpp Raster.cpp \
 +                  Record.cpp RomfsText.cpp Scene.cpp ScreenBuffer.cpp Settings.cpp SettingsFile.cpp SettingsMenu.cpp SettingsMenuView.cpp Slices.cpp \
@@ -4779,10 +4926,10 @@ index 0000000..2c71487
 +}
 diff --git a/plugin/Sources/Gen6Dock.cpp b/plugin/Sources/Gen6Dock.cpp
 new file mode 100644
-index 0000000..b05150b
+index 0000000..3ab37a3
 --- /dev/null
 +++ b/plugin/Sources/Gen6Dock.cpp
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,155 @@
 +// The field panel (Gen6Dock.hpp).
 +
 +#include "Gen6Dock.hpp"
@@ -4820,30 +4967,35 @@ index 0000000..b05150b
 +    static float SignY(int mons) { return RowY(mons) + 8.f; }
 +    static float Tall(int mons) { return SignY(mons) + SignH + 10.f - Top; }
 +
-+    void Dock::Read(void)
++    bool Dock::Look(const MemRead &read, const Library *text, const Pictures &pictures, std::vector<Mon> &team)
 +    {
-+        const std::vector<Pk7> party = ReadParty(m_read, Locate(m_read));
-+        if (party.empty() && !m_team.empty()) return;       // it never gets empty: not readable just now
-+        std::vector<Mon> team;
-+        for (const Pk7 &mon : party)
++        team.clear();
++        for (const Pk7 &mon : ReadParty(read, Locate(read)))
 +        {
-+            // The game has one of them open just now, or something is off: what was read last stays.
-+            if (mon.form == Pk7Form::Invalid || mon.species == 0 || (!mon.isEgg && (mon.maxHp == 0 || mon.hp > mon.maxHp))) return;
++            // The game has one of them open just now, or something is off.
++            if (mon.form == Pk7Form::Invalid || mon.species == 0 || (!mon.isEgg && (mon.maxHp == 0 || mon.hp > mon.maxHp))) return false;
 +            Mon m;
 +            m.egg = mon.isEgg;
 +            char nick[3 * 13 + 1];
 +            Utf16ToUtf8(mon.nickname, 13, nick, sizeof(nick));
-+            m.name = m.egg ? std::string(TR("mon.egg", "Egg", "")) : nick[0] != 0 ? std::string(nick) : m_text != nullptr ? m_text->Species(mon.species) : std::string();
++            m.name = m.egg ? std::string(TR("mon.egg", "Egg", "")) : nick[0] != 0 ? std::string(nick) : text != nullptr ? text->Species(mon.species) : std::string();
 +            if (!m.egg) { m.hp = mon.hp; m.max = mon.maxHp; m.level = mon.level; m.status = (u8)mon.status; }
-+            if (m_pic.icon) m.icon = m_pic.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, mon.isEgg);
++            if (pictures.icon) m.icon = pictures.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, mon.isEgg);
 +            team.push_back(m);
 +        }
 +        u16 want[6] = {};
 +        bool ready[6] = {};
 +        for (size_t i = 0; i < team.size() && i < 6; i++) want[i] = team[i].icon;
-+        if (m_pic.load && !team.empty()) m_pic.load(want, ready, (u32)std::min<size_t>(team.size(), 6));
++        if (pictures.load && !team.empty()) pictures.load(want, ready, (u32)std::min<size_t>(team.size(), 6));
 +        for (size_t i = 0; i < team.size() && i < 6; i++) team[i].ready = ready[i];
-+        if (team == m_team) return;
++        return true;
++    }
++
++    void Dock::Read(void)
++    {
++        std::vector<Mon> team;
++        // It never gets empty: not readable just now. Then what was read last stays.
++        if (!Look(m_read, m_text, m_pic, team) || (team.empty() && !m_team.empty()) || team == m_team) return;
 +        m_team = team;
 +        m_version++;
 +    }
@@ -5080,10 +5232,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..bfe90f4
+index 0000000..f655280
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1564 @@
+@@ -0,0 +1,1743 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -5117,10 +5269,12 @@ index 0000000..bfe90f4
 +#include "Gen6Battle.hpp"
 +#include "Gen6Flow.hpp"
 +#include "Gen6Dock.hpp"
++#include "Gen6Pc.hpp"
 +#include "Gen6Talk.hpp"
 +#include "Gen6Menu.hpp"
 +#include "Gen6Panel.hpp"
 +#include "Gen6Rom.hpp"
++#include "Gen6Save.hpp"
 +#include "Gen6Speed.hpp"
 +#include "InputCapture.hpp"
 +#include "Panel.hpp"
@@ -5454,7 +5608,7 @@ index 0000000..bfe90f4
 +
 +    // Each is seen right after its own update, on the game's thread: what it holds is copied for ours, and its picture
 +    // belongs to no screen while the HD one stands for it. Only this thread writes that.
-+    static Hook s_talkHook, s_listHook, s_arrowHook;
++    static Hook s_talkHook, s_listHook, s_arrowHook, s_pcHook, s_saveHook;
 +    static std::atomic<bool> s_hdTalk(false);       // ours shows the field's now
 +    static std::atomic<bool> s_talkDraws(false);    // the same, or a battle's
 +    static bool s_talkTouch = false;                // a finger on the picture is for them
@@ -5554,12 +5708,13 @@ index 0000000..bfe90f4
 +        CoverArrows(hd && count != 0);
 +        return result;
 +    }
++    static std::atomic<bool> s_pcSays(false);       // ours shows the PC's text now (TalkFrame)
 +    static u32 ArrowHook(u32 arrow)
 +    {
 +        HookContext &hook = HookContext::GetCurrent();
 +        const u32 result = hook.OriginalFunction<u32>(arrow);
 +        KeepArrow(arrow);
-+        CoverArrows(s_inBattle.load(std::memory_order_relaxed) ? s_battleSays.load(std::memory_order_relaxed)
++        CoverArrows(s_pcSays.load(std::memory_order_relaxed) ? true : s_inBattle.load(std::memory_order_relaxed) ? s_battleSays.load(std::memory_order_relaxed)
 +                                                               : s_hdTalk.load(std::memory_order_relaxed) && s_speakers.Count() != 0 && (u32)osGetTime() - s_seenAt < 200);
 +        return result;
 +    }
@@ -5575,6 +5730,43 @@ index 0000000..bfe90f4
 +        return result;
 +    }
 +
++    // --- The PC (Gen6Pc.hpp) ---
++
++    // Its buttons' update, once a frame while it waits for a choice, on the game's thread with everything at rest: while the HD
++    // Boxes are up over it this is their heartbeat and where their orders are carried out, as the X menu's wait is otherwise.
++    static std::atomic<u32> s_pcButtons(0);         // the PC's, while it is there
++    static std::atomic<bool> s_pcBoxes(false);      // the HD Boxes were opened from it
++    static u32 PcHook(u32 buttons)
++    {
++        HookContext &hook = HookContext::GetCurrent();
++        if (buttons != 0 && buttons == s_pcButtons.load(std::memory_order_acquire) && s_pcBoxes.load(std::memory_order_acquire))
++        {
++            s_beats.store(s_beats.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++            if (s_stage.load(std::memory_order_acquire) == Posted)
++            {
++                if (s_order.kind == G::Order::Open || s_order.kind == G::Order::Map) Finish(false, "not from the PC");
++                else if (RunOnOwnStack(PerformOrder, 0x6000) == 0) Finish(false, "no memory");
++            }
++        }
++        return hook.OriginalFunction<u32>(buttons);
++    }
++
++    // --- Saving (Gen6Save.hpp) ---
++
++    // The save screen's own object is nowhere to be found from outside: this function is called with a part of it when it is
++    // set up and when it is through, on the game's thread. Others call it too; whose it is its class says.
++    static std::atomic<u32> s_saveMain(0);
++    static u32 SaveHook(u32 heaps)
++    {
++        HookContext &hook = HookContext::GetCurrent();
++        const u32 main = heaps - G::SaveAt::Heaps;
++        u32 table = 0;
++        // Kept when it is through as well: then it has no pictures any more, and reads as nothing (SaveFrame).
++        if (heaps > G::SaveAt::Heaps && (heaps & 3) == 0 && G::GameMemory(main, &table, 4) && ((table - G::SaveAt::VtMain) & 0xFFF) == 0
++            && CroModuleName(CroModuleOf(table)) == "DllReport") s_saveMain.store(main, std::memory_order_release);
++        return hook.OriginalFunction<u32>(heaps);
++    }
++
 +    // --- What the menus show ---
 +
 +    static Mutex s_lock;                    // the menu and what it draws from
@@ -5583,6 +5775,7 @@ index 0000000..bfe90f4
 +    static G::Dock s_dock;                  // the gem and the party's HP while walking; only when neither of them is
 +    static G::Talk s_talk;                  // the field's text box and choices; on layers of their own
 +    static G::Talk s_behind;                // a second one's, above the first
++    static G::SaveCard s_save;              // the save screen's card; its words go by s_talk
 +    static G::Bars s_bars;                  // a battle's HP bars, each on a layer of its own
 +    static std::atomic<bool> s_barsDraw(false);
 +    static volatile bool s_battleOn = false;
@@ -5651,11 +5844,11 @@ index 0000000..bfe90f4
 +    // Two layers the app alone draws (no pixels of ours): together they would be as large as a menu to it, see G::Dock::Area.
 +    static void TalkOnScreen(const Screen &screen)
 +    {
-+        static UI::Layer s_box, s_list, s_card, s_upper;
-+        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0;
-+        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false;
++        static UI::Layer s_box, s_list, s_card, s_upper, s_saved;
++        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0, s_savedVersion = 0;
++        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false, s_savedOn = false;
 +        const bool on = s_talkDraws.load(std::memory_order_relaxed) && UI::Record::HostActive();
-+        if (!on && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn) return;
++        if (!on && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn && !s_savedOn) return;
 +        if (s_lock.TryLock() != 0)
 +        {
 +            const UI::Surface fb = SurfaceFromScreen(screen);
@@ -5663,6 +5856,7 @@ index 0000000..bfe90f4
 +            if (s_listOn) s_list.Present(fb);
 +            if (s_cardOn) s_card.Present(fb);
 +            if (s_upperOn) s_upper.Present(fb);
++            if (s_savedOn) s_saved.Present(fb);
 +            return;
 +        }
 +        UiInitFont();
@@ -5670,13 +5864,13 @@ index 0000000..bfe90f4
 +        const u64 now = osGetTime();
 +        const auto show = [&](UI::Layer &layer, bool &was, u32 &drawn, bool up, const UI::Rect &area, bool moving, int what) {
 +            if (!up) { if (was) layer.Hide(); was = false; return; }
-+            const u32 version = what == 3 ? s_behind.Version() : s_talk.Version();
++            const u32 version = what == 4 ? s_save.Version() : what == 3 ? s_behind.Version() : s_talk.Version();
 +            bool redraw = !was || drawn != version || moving;
 +            if (!was || !layer.Matches(fb) || layer.Area().x != area.x || layer.Area().w != area.w) { layer.Setup(fb, area, 0, nullptr, 0); redraw = true; }
 +            if (redraw)
 +            {
 +                UI::Canvas canvas = layer.Begin();
-+                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 2) s_talk.DrawLevel(canvas, now);
++                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 4) s_save.Draw(canvas, now); else if (what == 2) s_talk.DrawLevel(canvas, now);
 +                else if (what == 3) { UI::Record::Lift(canvas.RecordSlot(), -(float)G::Talk::Above); s_behind.DrawTalk(canvas, now); } else s_talk.DrawTalk(canvas, now);
 +                drawn = version;
 +            }
@@ -5690,6 +5884,7 @@ index 0000000..bfe90f4
 +        UI::Rect above = s_behind.TalkArea();
 +        above.y -= G::Talk::Above;
 +        show(s_upper, s_upperOn, s_upperVersion, on && s_behind.Shown() && s_talk.Shown() && !s_talk.Choosing(), above, s_behind.TalkMoves(now), 3);
++        show(s_saved, s_savedOn, s_savedVersion, on && s_save.Shown(), s_save.Area(), s_save.Moving(now), 4);
 +        s_lock.Unlock();
 +    }
 +
@@ -5861,12 +6056,14 @@ index 0000000..bfe90f4
 +    }
 +
 +    static u32 s_leaving = 0;       // frames B is still held for the game
++    static bool s_pcLeave = false;  // the HD Boxes go back to the PC
 +    static u64 s_postedAt = 0;
 +
 +    static void TakeOrder(const G::Order &order, u64 now)
 +    {
 +        if (order.kind == G::Order::None) return;
 +        Log(Utils::Format("order: %d, %d %d, item %d, entry %d", (int)order.kind, order.a, order.b, order.item, (int)order.entry));
++        if (order.kind == G::Order::Leave && s_pcBoxes.load(std::memory_order_relaxed)) { s_pcLeave = true; return; }     // back to its list
 +        if (order.kind == G::Order::Leave || order.kind == G::Order::PokeNav)
 +        {
 +            if (order.kind == G::Order::PokeNav) s_flow.ShowNav();
@@ -6214,12 +6411,89 @@ index 0000000..bfe90f4
 +    }
 +
 +    // The field's text box and lists. The keys stay the game's; a finger anywhere is A for a text, or the row it is on.
++    // What the PC shows, read once a frame; a frame or two in which it can't be (it is changing over) keeps the last.
++    static G::PcSeen s_pc;
++    static u32 s_pcMissed = 0;
++    static bool s_pcHooked = false;
++    static void PcFrame(const G::Flow::In &in)
++    {
++        if (in.scene != "DllPCMenu" || !in.hd || !s_textBoxes)
++        {
++            if (in.scene != "DllPCMenu") s_pc = G::PcSeen();
++            s_pcMissed = 0;
++            s_pcButtons.store(0, std::memory_order_release);
++            s_pcBoxes.store(false, std::memory_order_release);
++            return;
++        }
++        static u16 s_text[G::TalkRoom];
++        static G::PcSeen s_read;
++        static bool s_said = false;
++        if (G::ReadPc(G::GameMemory, s_sceneAt, s_read, s_text))
++        {
++            if (!s_said) { s_said = true; Log("PC: HD"); }
++            s_pc = s_read;
++            s_pcMissed = 0;
++            if (s_pc.buttons != 0) s_pcButtons.store(s_pc.buttons, std::memory_order_release);
++        }
++        else if (++s_pcMissed == 120) Log("PC: can't be read, the game's own");
++        if (s_pcMissed > 4) s_pc.up = false;
++    }
++    // The game's own message there: out of the picture, or back where it stood. Nothing else ever moves those four.
++    static void CoverPc(bool hide)
++    {
++        for (const G::PcSeen::Pane &p : s_pc.pane)
++        {
++            float y = 0.f;
++            if (p.at == 0 || !G::GameMemory(p.at + G::PcAt::PaneY, &y, 4)) continue;
++            const float from = hide ? p.y : p.y - G::PcAt::Away, to = hide ? p.y - G::PcAt::Away : p.y;
++            if (y != from) continue;
++            *(volatile float *)(p.at + G::PcAt::PaneY) = to;
++            *(volatile u8 *)(p.at + G::PcAt::PaneFlags) &= 0xCF;       // as the game's own "move a pane" does
++        }
++    }
++
++    // The save screen, read once a frame as the PC is. `hd`: ours stands for it, or will in a moment.
++    static G::SaveSeen s_saveSeen;
++    static bool s_saveHooked = false;
++    static bool SaveFrame(const G::Flow::In &in)
++    {
++        static u32 s_missed = 0;
++        static u16 s_text[G::TalkRoom];
++        static G::SaveSeen s_read;
++        static bool s_said = false;
++        const u32 main = s_saveMain.load(std::memory_order_acquire);
++        if (!s_saveHooked || !in.hd || !s_textBoxes || !UI::Record::HostDrawsSlices()) { s_saveSeen.up = false; return false; }
++        u32 table = 0;
++        if (main != 0 && Process::Read32(main, table) && ((table - G::SaveAt::VtMain) & 0xFFF) == 0 && CroModuleName(CroModuleOf(table)) == "DllReport"
++            && G::ReadSave(G::GameMemory, main, s_read, s_text))
++        {
++            if (!s_said) { s_said = true; Log("save screen: HD"); }
++            s_saveSeen = s_read;
++            s_missed = 0;
++        }
++        else
++        {
++            // Coming up, or through: a moment without it. In the X menu's place for longer: the window, as before.
++            s_missed = in.saving || s_saveSeen.up ? s_missed + 1 : 0;
++            if (s_missed == 60) Log("save screen: can't be read, the game's own");
++            if (s_missed > 2) s_saveSeen.up = false;
++        }
++        return s_missed < 60;
++    }
++
 +    static void TalkFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
 +    {
 +        static bool s_ours = false, s_touching = false, s_pressing = false, s_said = false, s_fightCovered = false;
 +        const bool able = s_textBoxes && in.hd && !in.saving && out.window == G::Window::Off && !s_menu->Shown() && UI::Record::HostDrawsSlices();
 +        const bool can = s_talkHooked && able && !in.event && s_flow.Now() == G::Flow::Phase::Field && !s_battleOn && in.scene != "DllBattle";
 +        s_hdTalk.store(can, std::memory_order_relaxed);
++        // The PC's: the same box and choices, filled from its own screen. `!s_shown`: the Boxes have let the keys go.
++        const bool pc = can && s_pc.up && !s_shown && !s_pcBoxes.load(std::memory_order_relaxed);
++        const bool save = s_talkHooked && s_saveSeen.up && in.hd && s_textBoxes && in.scene != "DllBattle" && out.window == G::Window::Off && !s_menu->Shown() && !s_shown && !s_battleOn;
++        // Behind the HD Boxes the game's message would stand beside them.
++        const bool covered = pc || (s_pc.up && s_pcBoxes.load(std::memory_order_relaxed));
++        if (in.scene == "DllPCMenu") CoverPc(covered);
++        s_pcSays.store(covered, std::memory_order_relaxed);
 +        static G::TalkSeen s_box, s_second;
 +        static G::ListSeen s_rows;
 +        G::TalkSeen box;
@@ -6262,21 +6536,29 @@ index 0000000..bfe90f4
 +        if (!fight)
 +        {
 +            Lock lock(s_lock);
-+            if (can) s_talk.Step(s_box, s_rows, now);
++            s_save.Step(s_saveSeen, save, now);
++            if (save) s_talk.Step(s_saveSeen.talk, s_saveSeen.list, now);
++            else if (pc) s_talk.Step(s_pc.talk, s_pc.list, now);
++            else if (can && in.scene != "DllPCMenu") s_talk.Step(s_box, s_rows, now);
 +            else s_talk.Gone();
-+            if (can && s_second.up && s_second.window != s_box.window) s_behind.Step(s_second, G::ListSeen(), now);
++            if (can && !pc && !save && s_second.up && s_second.window != s_box.window) s_behind.Step(s_second, G::ListSeen(), now);
 +            else s_behind.Gone();
 +        }
-+        s_talkDraws.store(can || fight, std::memory_order_relaxed);
++        s_talkDraws.store(can || fight || save, std::memory_order_relaxed);
 +        if (s_talk.Any() && !s_said) { s_said = true; Log("text box: HD"); }
 +        // The finger: on the field always, in a battle where it waits for A.
-+        const bool up = can ? s_talk.Shown() || s_talk.Choosing() : fight && !s_battleOn && s_talk.Waiting();
++        const bool up = can || save ? s_talk.Shown() || s_talk.Choosing() : fight && !s_battleOn && s_talk.Waiting();
 +        s_talkTouch = up;
-+        if (up != s_ours)
++        // A on one of the PC's entries for the Boxes is ours: it opens the HD ones.
++        static u32 s_taken = 0;
++        const bool boxes = pc && !save && s_pcHooked && s_pc.waits && s_pc.boxes;
++        const u32 take = boxes ? (u32)Key::A : 0u;
++        if (up != s_ours || (up && take != s_taken))
 +        {
++            if (up != s_ours) s_touching = true;      // a finger already down isn't a tap
 +            s_ours = up;
-+            s_touching = true;      // a finger already down isn't a tap
-+            if (up) InputCaptureBegin(0, false, true);
++            s_taken = take;
++            if (up) InputCaptureBegin(take, false, true);
 +            else if (!s_menu->Shown() && !s_battleOn && !s_dock.Shown()) InputCaptureEnd();
 +        }
 +        if (up)
@@ -6291,7 +6573,13 @@ index 0000000..bfe90f4
 +                Lock lock(s_lock);
 +                s_talk.Tap((int)x, (int)y);
 +            }
-+            const G::Talk::Key key = s_talk.Press();
++            G::Talk::Key key = s_talk.Press();
++            if (boxes && (key == G::Talk::Key::A || (CaptureRealPressed() & Key::A) != 0))
++            {
++                Log("PC: the HD Boxes");
++                s_pcBoxes.store(true, std::memory_order_release);
++                key = G::Talk::Key::None;
++            }
 +            const u32 press = key == G::Talk::Key::A ? (u32)Key::A : key == G::Talk::Key::Up ? (u32)Key::DPadUp : key == G::Talk::Key::Down ? (u32)Key::DPadDown : 0u;
 +            if (press != 0 || s_pressing) ButtonsActionSet(press);
 +            s_pressing = press != 0;
@@ -6362,6 +6650,10 @@ index 0000000..bfe90f4
 +        G::SceneWindows windows = s_ownWindows;
 +        if (fighting) windows.push_back({ "DllBattle", s_battle.Bottom() });
 +        else if (s_aside) windows.push_back({ "DllBattle", G::Window::Corner });
++        PcFrame(in);
++        in.hdSave = SaveFrame(in);
++        // The bottom screen has nothing the HD list doesn't; a moment's grace while the PC comes up.
++        if (in.scene == "DllPCMenu" && in.hd && s_textBoxes && s_talkHooked && s_pcMissed < 90 && UI::Record::HostDrawsSlices()) windows.push_back({ "DllPCMenu", G::Window::Off });
 +        const G::Flow::Phase before = s_flow.Now();
 +        const G::Flow::Out out = s_flow.Step(in, windows);
 +        if (s_flow.Now() != before) Log(std::string("flow: ") + s_flow.Name());
@@ -6380,7 +6672,14 @@ index 0000000..bfe90f4
 +                if (s_itemIcons.size() > 120) s_itemIcons.clear();
 +                s_itemWanted.clear();
 +                // Back from a screen of the game's that the panel led to: on, out of the X menu, without showing it.
-+                if (out.again && s_straight) { s_straight = false; leave = true; }
++                if (s_pcBoxes.load(std::memory_order_relaxed))
++                {
++                    straight = s_menu->OpenTo("boxes", now);
++                    s_straight = s_pcLeave = false;
++                    // They can't be read, or the save isn't that far: the game's own, from now on.
++                    if (s_menu->Now() != G::Page::Boxes) { s_menu->Close(); straight = G::Order(); s_pcLeave = true; s_pcHooked = false; }
++                }
++                else if (out.again && s_straight) { s_straight = false; leave = true; }
 +                else if (s_want != nullptr) { straight = s_menu->OpenTo(s_want, now); s_straight = true; ButtonsActionSet(0); }
 +                else { s_menu->Open(now, out.again); s_straight = false; }
 +                s_want = nullptr;
@@ -6432,6 +6731,24 @@ index 0000000..bfe90f4
 +                TakeOrder(order, now);
 +            }
 +            LoadItemPictures();
++        }
++        // The Boxes asked for from the PC, and they don't come (or went by themselves): its list again.
++        static u32 s_pcWaits = 0;
++        s_pcWaits = s_pcBoxes.load(std::memory_order_relaxed) && s_flow.Now() != G::Flow::Phase::Menu ? s_pcWaits + 1 : 0;
++        if (s_pcWaits > 60)
++        {
++            s_pcWaits = 0;
++            s_pcBoxes.store(false, std::memory_order_release);
++            s_pcHooked = false;         // from now on A opens the game's own
++            Log("PC: the HD Boxes didn't come");
++        }
++        if (s_pcLeave)
++        {
++            s_pcLeave = false;
++            s_pcBoxes.store(false, std::memory_order_release);
++            Lock lock(s_lock);
++            s_menu->Close();
++            s_flow.Left();
 +        }
 +        // B for the game's X menu, past the keys we hold back: a short press every 16 frames until it has gone.
 +        if (s_leaving != 0)
@@ -6595,6 +6912,7 @@ index 0000000..bfe90f4
 +        s_battle.Setup(G::GameMemory, s_library, PictureSource());
 +            s_bars.Setup(G::GameMemory, s_library, PictureSource());
 +        s_dock.Setup(G::GameMemory, s_library, PictureSource());
++        s_save.Setup(G::GameMemory, s_library, PictureSource());
 +        XMenuInstallStyles();
 +
 +        StartPanel(PanelMode::Off, s_game->offsets.gxDisplayTransfer.address, s_game->offsets.gxTextureCopy.address);
@@ -6631,6 +6949,19 @@ index 0000000..bfe90f4
 +                s_talkHooked = on == 7;
 +                if (!s_talkHooked) for (int i = 0; i < 3; i++) if ((on >> i & 1) != 0) hooks[i]->Disable();
 +                Log(Utils::Format("text box hooks: %d", on));
++                u32 code[4] = {};
++                if (s_talkHooked && G::GameMemory(G::PcAt::ButtonsUpdate, code, sizeof(code)) && std::memcmp(code, G::PcAt::ButtonsCode, sizeof(code)) == 0)
++                {
++                    s_pcHook.InitializeForMitm(G::PcAt::ButtonsUpdate, (u32)PcHook);
++                    s_pcHooked = s_pcHook.Enable() == HookResult::Success;
++                }
++                Log(Utils::Format("PC hook: %d", (int)s_pcHooked));
++                if (s_talkHooked && G::GameMemory(G::SaveAt::HeapsGone, code, 12) && std::memcmp(code, G::SaveAt::HeapsCode, 12) == 0)
++                {
++                    s_saveHook.InitializeForMitm(G::SaveAt::HeapsGone, (u32)SaveHook);
++                    s_saveHooked = s_saveHook.Enable() == HookResult::Success;
++                }
++                Log(Utils::Format("save screen hook: %d", (int)s_saveHooked));
 +            }
 +            else Log("the text box's code differs: it stays the game's");
 +        }
@@ -6650,7 +6981,7 @@ index 0000000..bfe90f4
 +}
 diff --git a/plugin/Sources/Gen6Menu.cpp b/plugin/Sources/Gen6Menu.cpp
 new file mode 100644
-index 0000000..6029866
+index 0000000..df0710f
 --- /dev/null
 +++ b/plugin/Sources/Gen6Menu.cpp
 @@ -0,0 +1,1610 @@
@@ -7671,7 +8002,7 @@ index 0000000..6029866
 +        }
 +        if (keys & KeyB)
 +        {
-+            if (m_carry < 0) { Go(Page::X, now); return Order(); }
++            if (m_carry < 0) return Back(now);
 +            m_carry = -1;       // put back: it never left
 +            m_slot = std::min(m_slot, (int)BoxCursorParty + std::max(0, (int)m_party.size() - 1));
 +            BoxBuild();
@@ -8264,6 +8595,289 @@ index 0000000..6029866
 +    }
 +}
 +}
+diff --git a/plugin/Sources/Gen6Pc.cpp b/plugin/Sources/Gen6Pc.cpp
+new file mode 100644
+index 0000000..d8e98b6
+--- /dev/null
++++ b/plugin/Sources/Gen6Pc.cpp
+@@ -0,0 +1,110 @@
++#include "Gen6Pc.hpp"
++
++#include <cstring>
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    static bool Word(const MemRead &read, u32 at, u32 &out) { return read(at, &out, 4); }
++    static bool Follow(const MemRead &read, u32 at, u32 &out) { return Word(read, at, out) && out != 0 && (out & 3) == 0; }
++
++    // A TextBox's text, a row at a time: letters only, the games' tags left out (0x10, length, ...).
++    bool ReadPane(const MemRead &read, u32 pane, u16 *rows, int count, int room)
++    {
++        u32 at = 0;
++        u16 size = 0, text[160] = {};
++        for (int i = 0; i < count; i++) rows[i * room] = 0;
++        if (!read(pane + PcAt::PaneLong, &size, 2) || size > 159) return false;
++        if (size == 0) return true;
++        if (!Follow(read, pane + PcAt::PaneText, at) || !read(at, text, 2u * size)) return false;
++        int row = 0, n = 0;
++        for (int i = 0; i < size && text[i] != 0; i++)
++        {
++            if (text[i] == 0x10) { i += i + 1 < size ? 1 + text[i + 1] : 1; continue; }
++            if (text[i] == '\n') { if (++row >= count) break; n = 0; continue; }
++            if (n >= room - 1) continue;
++            rows[row * room + n++] = text[i];
++            rows[row * room + n] = 0;
++        }
++        return true;
++    }
++
++    bool FindPanes(const MemRead &read, u32 util, int layout, u32 least, u32 &panes)
++    {
++        namespace P = PcAt;
++        u32 layouts = 0, at = 0, own = 0, info = 0, many = 0;
++        return Follow(read, util + P::Layouts, layouts) && Follow(read, layouts + 8 * layout, at) && Follow(read, at + 4, own) && Follow(read, own + P::Panes, panes)
++               && Follow(read, own + P::PaneInfo, info) && Follow(read, info + 8, many) && Word(read, many, many) && many >= least && many <= 0x400;
++    }
++
++    bool ReadPc(const MemRead &read, u32 scene, PcSeen &out, u16 *text)
++    {
++        namespace P = PcAt;
++        out = PcSeen();
++        u32 table = 0, code = 0, inner = 0, step = 0, work = 0, pictures = 0, choices = 0, util = 0;
++        if (scene == 0 || !Word(read, scene, table) || ((table - P::VtProc) & 0xFFF) != 0) return false;
++        const u32 base = table - P::VtProc;
++        if (!Word(read, base + P::Steps + 8 * P::StepWait, code) || code != base + P::WaitCode) return false;
++        if (!Follow(read, scene + P::Inner, inner) || !Word(read, inner + P::Step, step) || step >= P::MostSteps || !Follow(read, inner + P::Work, work)
++            || !Follow(read, work + P::Pictures, pictures) || !Follow(read, work + P::Choices, choices) || !Follow(read, pictures + P::Util, util)) return false;
++        u32 panes[2] = {};
++        if (!FindPanes(read, util, 0, P::All, panes[0]) || !FindPanes(read, util, 1, 0x20, panes[1])) return false;
++
++        // Where the game's message stands: as the layout has it, or moved away by us.
++        static const struct { u32 number; float y; } mine[4] = { { P::Window, -90.f }, { P::Help, -90.f }, { P::Row, -80.f }, { P::Row2, -100.f } };
++        bool seen[4] = {};
++        for (int i = 0; i < 4; i++)
++        {
++            float y = 0.f;
++            u8 flags = 0;
++            if (!Follow(read, panes[0] + 4 * mine[i].number, out.pane[i].at) || !read(out.pane[i].at + P::PaneY, &y, 4) || !read(out.pane[i].at + P::PaneFlags, &flags, 1)
++                || (y != mine[i].y && y != mine[i].y - P::Away)) { out = PcSeen(); return false; }
++            out.pane[i].y = mine[i].y;
++            seen[i] = (flags & 1) != 0;
++        }
++
++        // The message: the help for an entry, whole; or what its printer has typed.
++        if (seen[1])
++        {
++            if (!ReadPane(read, out.pane[1].at, out.talk.line[0], 2, TalkSeen::Longest)) { out = PcSeen(); return false; }
++            out.talk.up = out.talk.line[0][0] != 0 || out.talk.line[1][0] != 0;
++            for (int i = 0; i < 2; i++) while (out.talk.line[i][out.talk.shown[i]] != 0) out.talk.shown[i]++;
++        }
++        else if (seen[2] || seen[3])
++        {
++            u32 printer = 0;
++            const PcSeen kept = out;
++            if (!Follow(read, util + P::Printer, printer) || !ReadPrinted(read, printer, out.talk, text)) { out = PcSeen(); return false; }
++            for (int i = 0; i < 4; i++) out.pane[i] = kept.pane[i];
++        }
++        out.talk.window = scene;
++        out.talk.layout = 0;
++
++        // Its list, only while it waits for a choice.
++        u32 count = 0, cursor = 0;
++        if (step == P::StepWait)
++        {
++            u8 place = 0;
++            ListSeen &l = out.list;
++            if (!Follow(read, choices + P::Buttons, out.buttons) || !Follow(read, choices + P::Cursor, cursor) || !read(cursor + P::CursorPlace, &place, 1)
++                || !Word(read, choices + P::Count, count) || count == 0 || count > P::Most || place >= count) { out = PcSeen(); return false; }
++            for (u32 i = 0; i < count; i++)
++            {
++                u32 item[2] = {}, pane = 0;
++                // The label is drawn by the button's own pane less two (4 and 2, 9 and 7, ... 0x1F and 0x1D).
++                if (!read(choices + P::Items + 8 * i, item, 8) || item[0] < 4 || item[0] > 0x1F || item[1] > 0x1F || !Follow(read, panes[1] + 4 * (item[0] - 2), pane)
++                    || !ReadPane(read, pane, l.label[i], 1, ListSeen::Longest) || l.label[i][0] == 0) { out = PcSeen(); return false; }
++                if (i == place) out.boxes = item[1] - P::Deposit < 3;
++            }
++            l.up = true;
++            l.list = scene;
++            l.count = (u8)count;
++            l.cursor = place;
++            out.waits = true;
++        }
++        out.up = true;
++        return true;
++    }
++}
++}
+diff --git a/plugin/Sources/Gen6Save.cpp b/plugin/Sources/Gen6Save.cpp
+new file mode 100644
+index 0000000..88e7666
+--- /dev/null
++++ b/plugin/Sources/Gen6Save.cpp
+@@ -0,0 +1,161 @@
++// The save screen in HD (Gen6Save.hpp).
++
++#include "Gen6Save.hpp"
++
++#include <algorithm>
++#include <cstring>
++
++#include "Gen6Pc.hpp"
++#include "Settings.hpp"
++#include "UI/Design.hpp"
++#include "UI/PlateKit.hpp"
++#include "UI/Region.hpp"
++#include "UI/StyleD.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    // --- Reading ---
++
++    static bool Word(const MemRead &read, u32 at, u32 &out) { return read(at, &out, 4); }
++    static bool Follow(const MemRead &read, u32 at, u32 &out) { return Word(read, at, out) && out != 0 && (out & 3) == 0; }
++
++    static std::string Trimmed(const u16 *words)
++    {
++        std::string out;
++        for (; *words != 0; words++)
++        {
++            const u16 c = *words == 0x3000 || *words == 0xA0 ? (u16)' ' : *words;
++            if (c == ' ') { if (!out.empty() && out.back() != ' ') out += ' '; continue; }
++            if (c < 0x80) out += (char)c;
++            else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 63)); }
++            else if (c < 0xD800 || c > 0xDFFF) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 63)); out += (char)(0x80 | (c & 63)); }
++        }
++        while (!out.empty() && out.back() == ' ') out.pop_back();
++        return out;
++    }
++
++    bool ReadSave(const MemRead &read, u32 main, SaveSeen &out, u16 *text)
++    {
++        namespace S = SaveAt;
++        namespace P = PcAt;
++        out = SaveSeen();
++        u32 table = 0, pictures = 0, util = 0, panes = 0;
++        if (main == 0 || (main & 3) != 0 || !Word(read, main, table) || ((table - S::VtMain) & 0xFFF) != 0) return false;
++        const u32 base = table - S::VtMain;
++        if (!Follow(read, main + S::Pictures, pictures) || !Word(read, pictures, table) || table != base + S::VtPictures || !Follow(read, pictures + S::Util, util)
++            || !FindPanes(read, util, 0, S::All, panes)) return false;
++
++        bool good = true;
++        const auto shown = [&](u32 number) {
++            u32 pane = 0;
++            u8 flags = 0;
++            if (!Follow(read, panes + 4 * number, pane) || !read(pane + P::PaneFlags, &flags, 1)) good = false;
++            return (flags & 1) != 0;
++        };
++        const auto words = [&](u32 number) {
++            u32 pane = 0;
++            u16 row[64] = {};
++            if (!Follow(read, panes + 4 * number, pane) || !ReadPane(read, pane, row, 1, 64)) good = false;
++            return Trimmed(row);
++        };
++        const auto join = [](const std::string &a, const std::string &b) { return a.empty() || b.empty() ? a + b : a + " " + b; };
++        out.place = words(S::Place);
++        out.when = join(words(0x0C), words(0x0E) + words(0x10) + words(0x12));
++        const auto add = [&](const std::string &name, const std::string &value) { if (!name.empty() && !value.empty()) out.rows.push_back({ name, value }); };
++        add(words(0x14), join(words(0x16), words(0x18)));
++        if (shown(0x1A)) add(words(0x1A), join(words(0x1C), words(0x1E)));      // not before there is a Pokedex
++        add(words(0x20), words(0x22) + words(0x24) + words(0x26));
++        if (shown(S::LastTime)) add(words(0x36), join(words(0x2E), words(0x30) + words(0x32) + words(0x34)));
++
++        u32 printer = 0;
++        if (shown(S::Window) && (!Follow(read, util + P::Printer, printer) || !ReadPrinted(read, printer, out.talk, text))) good = false;
++        out.talk.window = main;
++        out.talk.layout = 0;
++
++        u32 answers = 0, list = 0, n[2] = {}, cells = 0, cursor = 0;
++        if (!Word(read, main + S::Answers, answers)) good = false;
++        else if (answers != 0)
++        {
++            ListSeen &l = out.list;
++            if (!Follow(read, answers, list) || !Word(read, list, table) || table != S::VtAnswers || !read(list + S::Columns, n, 8) || n[0] != 1 || n[1] == 0 || n[1] > (u32)ListSeen::Most
++                || !Follow(read, list + S::Cells, cells) || !Word(read, list + S::Cursor, cursor) || cursor >= n[1]) good = false;
++            for (u32 i = 0; good && i < n[1]; i++)
++            {
++                u32 buffer = 0;
++                if (!Follow(read, cells + S::Cell * i + S::CellText, buffer) || !ReadWords(read, buffer, l.label[i], ListSeen::Longest) || l.label[i][0] == 0) good = false;
++            }
++            l.up = good;
++            l.list = main;
++            l.count = (u8)n[1];
++            l.cursor = (u8)cursor;
++        }
++        if (!good) { out = SaveSeen(); return false; }
++        out.up = true;
++        return true;
++    }
++
++    // --- The card ---
++
++    namespace P = UI::Plate;
++    namespace DZ = UI::Design;
++    using P::Font;
++    using P::Pen;
++
++    // 1080p px: clear of the message and the answers below it.
++    static const float Left = 96.f, Top = 84.f, Wide = 820.f, HeadH = 84.f, TeamH = 112.f, RowH = 58.f;
++    static const size_t MostRows = 4;
++
++    static UI::Color Line(void) { return UI::Region::On() ? ByGame(UI::Rgb(255, 255, 255, 0x50), UI::Rgb(0xFF, 0x3B, 0x4E, 0xE0), UI::Rgb(0xF0, 0xC6, 0x5E, 0xE0)) : UI::Rgb(0xFF, 0xFF, 0xFF, 0x50); }
++
++    void SaveCard::Step(const SaveSeen &seen, bool on, u64 now)
++    {
++        if (!on) { if (m_on) { m_on = false; m_version++; } return; }
++        if (!m_on) { m_on = true; m_at = now; m_age = 0; m_team.clear(); m_version++; }
++        std::vector<Dock::Mon> team;
++        // The team once, tried again until it reads and every icon is there.
++        const bool whole = !m_team.empty() && std::all_of(m_team.begin(), m_team.end(), [](const Dock::Mon &m) { return m.ready; });
++        if (!whole && m_age++ % 15 == 0 && Dock::Look(m_read, m_text, m_pic, team) && team != m_team) { m_team = team; m_version++; }
++        if (seen.place != m_seen.place || seen.when != m_seen.when || seen.rows != m_seen.rows) { m_seen = seen; m_version++; }
++    }
++
++    UI::Rect SaveCard::Area(void) const
++    {
++        return DZ::LayerRect(Left - 16.f, Top - 16.f, Wide + 32.f, HeadH + TeamH + RowH * MostRows + 56.f);
++    }
++
++    void SaveCard::Draw(UI::Canvas &canvas, u64 now) const
++    {
++        const UI::Region::Scope look(GetSettings().uiStyle == UiStyle::Region);
++        DZ::Begin(canvas);
++        const bool still = UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Full;
++        const float t = still || now >= m_at + 260 ? 1.f : (float)(now - m_at) / 260.f, e = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
++        const Pen pen = P::PagePen(canvas).At(-DZ::Side(), -24.f * (1.f - e)).Faded(e);
++        const UI::Color ink = UI::Rgb(0x0B, 0x15, 0x30), white = UI::Rgb(255, 255, 255), soft = UI::Rgb(0xC9, 0xDC, 0xFF);
++        const size_t rows = std::min(m_seen.rows.size(), MostRows);
++        const float h = HeadH + TeamH + RowH * rows + 24.f, in = Left + 30.f, out = Left + Wide - 30.f;
++        pen.Fill(Left - 5.f, Top - 5.f, Wide + 10.f, h + 10.f, 26.f, UI::Rgb(0x0B, 0x15, 0x30, 0xE6));
++        pen.Shaded(Left, Top, Wide, h, 21.f, UI::Region::Tone(UI::Rgb(0x14, 0x66, 0xC2)), UI::Region::Tone(UI::Rgb(0x12, 0x3E, 0x8E)));
++        pen.Ring(Left + 7.f, Top + 7.f, Wide - 14.f, h - 14.f, 15.f, 2.5f, Line());
++        const Font small = { 27.f, 1000, false, 2.2f, 2.f, 0.f };
++        const float when = m_seen.when.empty() ? 0.f : P::TextWidth(m_seen.when, small) + 20.f;
++        pen.Text(m_seen.place, in, Top + HeadH / 2.f + 6.f, P::Fit(Font{ 38.f, 1000, false, 3.f, 3.f, 0.f }, m_seen.place, out - in - when, 20.f), white, ink, DZ::Anchor::Mid);
++        if (!m_seen.when.empty()) pen.Text(m_seen.when, out, Top + HeadH / 2.f + 8.f, small, soft, ink, DZ::Anchor::Mid, DZ::Align::Right);
++        pen.Fill(in, Top + HeadH, out - in, 2.5f, 1.f, Line());
++        const float step = (out - in) / 6.f, mid = Top + HeadH + TeamH / 2.f + 4.f;
++        for (size_t i = 0; i < m_team.size() && i < 6; i++)
++            if (m_team[i].ready) pen.Icon(m_team[i].icon, in + step * (i + 0.5f), mid, 92.f, !m_team[i].egg && m_team[i].hp == 0);
++        for (size_t i = 0; i < rows; i++)
++        {
++            const SaveSeen::Row &r = m_seen.rows[i];
++            const float y = Top + HeadH + TeamH + 6.f + RowH * i;
++            pen.Fill(in - 10.f, y, out - in + 20.f, RowH - 8.f, 12.f, UI::Rgb(0x0B, 0x15, 0x30, 0x66));
++            const Font value = { 30.f, 1000, false, 2.4f, 2.5f, 0.f };
++            const float room = out - in - P::TextWidth(r.value, value) - 28.f;
++            pen.Text(r.name, in + 6.f, y + RowH / 2.f - 3.f, P::Fit(Font{ 27.f, 1000, false, 2.2f, 2.f, 0.f }, r.name, room, 15.f), soft, ink, DZ::Anchor::Mid);
++            pen.Text(r.value, out - 6.f, y + RowH / 2.f - 3.f, value, white, ink, DZ::Anchor::Mid, DZ::Align::Right);
++        }
++    }
++}
++}
 diff --git a/plugin/Sources/Gen6Speed.cpp b/plugin/Sources/Gen6Speed.cpp
 new file mode 100644
 index 0000000..a0fdd49
@@ -8390,10 +9004,10 @@ index 0000000..9f146fc
 +}
 diff --git a/plugin/Sources/Gen6Talk.cpp b/plugin/Sources/Gen6Talk.cpp
 new file mode 100644
-index 0000000..645f97f
+index 0000000..0223ec6
 --- /dev/null
 +++ b/plugin/Sources/Gen6Talk.cpp
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,415 @@
 +// The field's text box and choice lists in HD (Gen6Talk.hpp).
 +
 +#include "Gen6Talk.hpp"
@@ -8495,6 +9109,30 @@ index 0000000..645f97f
 +        if (out.waiting) for (int i = 0; i < 2; i++) out.line[i][out.shown[i]] = 0;
 +        out.up = out.line[0][0] != 0 || out.line[1][0] != 0;
 +        return true;
++    }
++
++    bool ReadPrinted(const MemRead &read, u32 printer, TalkSeen &out, u16 *text)
++    {
++        u8 step = 0;
++        out = TalkSeen();
++        if (!ReadPrinter(read, printer, out, text) || !read(printer + TalkAt::Step, &step, 1)) return false;
++        out.waiting = step == 2;
++        return true;
++    }
++
++    bool ReadWords(const MemRead &read, u32 buffer, u16 *out, int room)
++    {
++        u16 text[128];
++        const int len = ReadText(read, buffer, text, 128);
++        int n = 0;
++        for (int i = 0; i < len; )
++        {
++            if (text[i] == Tag) { i = Skip(text, i, len); continue; }
++            if (n < room - 1) out[n++] = text[i] == EndRow ? (u16)' ' : text[i];
++            i++;
++        }
++        out[n] = 0;
++        return len >= 0;
 +    }
 +
 +    bool ReadTalk(const MemRead &read, u32 window, TalkSeen &out, u16 *text)
@@ -82722,10 +83360,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..81d2458
+index 0000000..8361273
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,258 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -82801,6 +83439,31 @@ index 0000000..81d2458
 +
 +Before the field is there for the first time, no window covers a screen that isn't on the list in `Gen6Flow.hpp` (Continue is `DllStartMenu`).
 +
++## The PC
++
++`Gen6Pc.hpp`, with the setting of the text boxes. `DllPCMenu.cro` is read from our frame, from the running GameProc down: proc `+0x24` -> (`+0x18`
++step, `+0x28` work) -> pictures (`+0x08` the 2D parts) and choices (`+0x18` buttons, `+0x1C` cursor, `+0x20` {button pane, entry}, `+0x70` how many).
++The 2D parts: `+0x1C` layouts, 8 bytes each; `+0x34` the `print::MsgWin`. Panes are numbered by their names (base 36): `0x67` the help, `0x69` and
++`0x6B` the typed rows, `0x64` the window; a label is the button's pane less two. Step 5 waits for a choice.
++
++| | Alpha Sapphire | X |
++|---|---|---|
++| Proc's class table, steps, step 5's code | `0x344C`, `0x3010`, `0x6F8` | `0x446C`, `0x4010`, `0x6D4` |
++| Deposit, Withdraw, Organize Boxes | 5, 6, 7 | 6, 7, 8 |
++| the buttons' update (code.bin) | `0x34C9E4` | `0x3356DC` |
++
++The game's message is moved out of the picture (those four panes, 1000 lower, the flags as the game's own move sets them); its pale page stays. A on
++the three entries for the Boxes never reaches the game: our Boxes page opens, and the buttons' update, hooked, is its heartbeat and carries out its
++orders, as the X menu's wait does otherwise. Organize Items is the game's own, in the window. Nothing readable: all of it is.
++
++## Saving
++
++`Gen6Save.hpp`. The save screen (`DllReport.cro`) is on the bottom screen only, so nothing is hidden: the window stays away and our card, text box and
++answers stand on the picture. Its `MainSystem` hangs in an event nobody points to; the function that clears its heaps (`0x360FD0`, X `0x347CB0`,
++called with MainSystem `+0x58`) is hooked to learn where it is. `+0x38` pictures (0 when it is through) -> `+0x5C` the 2D parts; `+0x3C` the answers:
++-> list (class table `0x5DCE74`, X `0x5970E0`): `+0x14` columns, `+0x18` rows, `+0x20` cells of 0x1C (words at `+0x14`), `+0x2C` the cursor. Every
++word on the card is the game's, from its panes. The saving itself isn't touched in any way.
++
 +## How it talks to the game
 +
 +One hook: `0x3D69A4`, which the game runs once a frame while its X menu waits for a choice. That is the heartbeat the HD
@@ -82823,7 +83486,7 @@ index 0000000..81d2458
 +with the arrow down. Its "drawn" byte (`+0x74 -> +4`, there `+5`) is cleared on the game's thread while the menu waits.
 +
 +**Saving.** GameManager `+0x48` is the field; its `+0x17C` is 1 exactly while the save screen stands in the X menu's place
-+(`+0x174`, 0 meanwhile). Only then does the window show.
++(`+0x174`, 0 meanwhile). Only then, and only if the HD card can't stand for it, does the window show.
 +
 +If a single checked word of the game's code differs (a game update moves it), nothing is hooked: the plugin only shows the
 +bottom screen.
@@ -83056,7 +83719,7 @@ index 0000000..c354f9e
 +Compatibility: Any
 +MemorySize: 10MiB
 diff --git a/plugin/tests/Makefile b/plugin/tests/Makefile
-index 0f080de..fa6a068 100644
+index 0f080de..52be74c 100644
 --- a/plugin/tests/Makefile
 +++ b/plugin/tests/Makefile
 @@ -1394,3 +1394,34 @@ $(OUT)/save_report.inc: cut.py ../Sources/QuickSave.cpp
@@ -83067,7 +83730,7 @@ index 0f080de..fa6a068 100644
 +# Pokemon Alpha Sapphire's build (SD_GEN6, docs/ALPHA-SAPPHIRE.md): `make -C tests gen6`. Not part of the Ultra Sun run:
 +# the shared screens are compiled with its switch, into objects of their own.
 +G6_SRCS := $(filter-out icon_service_stub.cpp lang_stub.cpp,$(sort $(UI_SRCS) $(SSTY_SRCS) $(BSTY_SRCS) $(PCSTY_SRCS) $(DSTY_SRCS) $(XSTY_SRCS) \
-+  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/MoveLearnStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
++  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/MoveLearnStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
 +G6_OBJS := $(patsubst ../Sources/%.cpp,$(OUT)/gen6/%.o,$(G6_SRCS))
 +$(OUT)/gen6/%.o: ../Sources/%.cpp $(wildcard ../Includes/*.hpp ../Includes/Screens/*.hpp ../Includes/UI/*.hpp ../Includes/UI/Region*.inc)
 +	@mkdir -p $(dir $@)
@@ -83697,10 +84360,10 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..e105489
+index 0000000..f6f568a
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,978 @@
+@@ -0,0 +1,982 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -83719,6 +84382,8 @@ index 0000000..e105489
 +#include "Gen6Bars.hpp"
 +#include "Gen6Dock.hpp"
 +#include "Gen6Talk.hpp"
++#include "Gen6Pc.hpp"
++#include "Gen6Save.hpp"
 +#include "Gen6Menu.hpp"
 +#include "Gen6Speed.hpp"
 +#include "SettingsFile.hpp"
@@ -84030,6 +84695,8 @@ index 0000000..e105489
 +    }
 +
 +#include "gen6_bars_cases.inc"
++#include "gen6_pc_cases.inc"
++#include "gen6_save_cases.inc"
 +
 +    {   // The field panel: the gem, live HP, and where each sign leads; only its own places take a finger.
 +        const Settings had = GetSettings();
@@ -84679,6 +85346,120 @@ index 0000000..e105489
 +    std::printf("gen6 menus: %d checks, %d failed\n", checks, failures);
 +    return failures != 0;
 +}
+diff --git a/plugin/tests/gen6_pc_cases.inc b/plugin/tests/gen6_pc_cases.inc
+new file mode 100644
+index 0000000..7551803
+--- /dev/null
++++ b/plugin/tests/gen6_pc_cases.inc
+@@ -0,0 +1,54 @@
++    {   // The PC (Gen6Pc.hpp): its message and list, made up the way its own code leaves them.
++        namespace P = G::PcAt; std::map<u32, u8> m; u16 room[G::TalkRoom];
++        const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); }; const auto putf = [&](u32 a, float f) { u32 v; std::memcpy(&v, &f, 4); put(a, v, 4); };
++        const G::MemRead read = [&](u32 a, void *d, u32 n) { if (m.find(a) == m.end()) return false; for (u32 i = 0; i < n; i++) { const auto f = m.find(a + i); ((u8 *)d)[i] = f == m.end() ? 0 : f->second; } return true; };
++        const u32 Base = 0xB00000, Proc = 0x500000, In = 0x501000, Wk = 0x502000, Pi = 0x503000, Ch = 0x504000, Ut = 0x505000, La = 0x506000, Bu = 0x507000, Cu = 0x508000, Pr = 0x509000, Txt = 0x50A000, Lay = 0x510000, Pane = 0x540000;
++        put(Proc, Base + P::VtProc, 4); put(Base + P::Steps + 8 * P::StepWait, Base + P::WaitCode, 4); put(Proc + P::Inner, In, 4); put(In + P::Step, P::StepWait, 4); put(In + P::Work, Wk, 4);
++        put(Wk, Pi, 4); put(Wk + 4, Ch, 4); put(Pi + P::Util, Ut, 4); put(Ut + P::Layouts, La, 4); put(Ut + P::Printer, Pr, 4); put(Ch + P::Buttons, Bu, 4); put(Ch + P::Cursor, Cu, 4); put(Cu + P::CursorPlace, 0, 4);
++        for (u32 i = 0; i < 2; i++) { const u32 l = Lay + 0x10000 * i; put(La + 8 * i, l, 4); put(l + 4, l + 0x100, 4); put(l + 0x100 + P::Panes, l + 0x400, 4); put(l + 0x100 + P::PaneInfo, l + 0x300, 4); put(l + 0x308, l + 0x320, 4); put(l + 0x320, 0x80, 4); for (u32 k = 0; k < 0x80; k++) { const u32 p = Pane + 0x40000 * i + 0x400 * k; put(l + 0x400 + 4 * k, p, 4); put(p + P::PaneFlags, 1, 1); putf(p + P::PaneY, 0.f); put(p + P::PaneText, p + 0x200, 4); put(p + P::PaneLong, 0, 2); } }
++        const auto pane = [&](int i, u32 k) { return Pane + 0x40000u * i + 0x400 * k; };
++        const auto say = [&](u32 p, const std::string &w) { for (size_t i = 0; i < w.size(); i++) put(p + 0x200 + 2 * i, (u8)w[i], 2); put(p + 0x200 + 2 * w.size(), 0, 2); put(p + P::PaneLong, (u32)w.size(), 2); };
++        const auto see = [&](u32 k, bool on) { put(pane(0, k) + P::PaneFlags, on, 1); };
++        putf(pane(0, P::Window) + P::PaneY, -90.f); putf(pane(0, P::Help) + P::PaneY, -90.f); putf(pane(0, P::Row) + P::PaneY, -80.f); putf(pane(0, P::Row2) + P::PaneY, -100.f); see(P::Row, false); see(P::Row2, false);
++        const auto list = [&](const std::vector<std::string> &rows, const std::vector<int> &entries, bool start) {
++            static const u32 by[6][5] = { {}, {}, { 4, 0x18 }, { 9, 0xE, 0x18 }, { 4, 9, 0xE, 0x18 }, { 4, 9, 0xE, 0x13, 0x18 } };
++            put(Ch + P::Count, (u32)rows.size(), 4); for (size_t i = 0; i < rows.size(); i++) { const u32 b = start && i + 1 == rows.size() ? 0x1F : by[rows.size()][i]; put(Ch + P::Items + 8 * i, b, 4); put(Ch + P::Items + 8 * i + 4, entries[i], 4); say(pane(1, b - 2), rows[i]); } };
++        const auto str = [](const u16 *w) { std::string s; while (*w) s += (char)*w++; return s; };
++        const int D = P::Deposit; G::PcSeen pc;
++        list({ "Someone's PC", "Power Off" }, { 0, 4 }, true); say(pane(0, P::Help), "Which PC should be accessed?");
++        CHECK(G::ReadPc(read, Proc, pc, room) && pc.up && pc.waits && !pc.boxes && pc.buttons == Bu && pc.list.count == 2 && str(pc.list.label[0]) == "Someone's PC" && str(pc.list.label[1]) == "Power Off" && str(pc.talk.line[0]) == "Which PC should be accessed?" && pc.talk.shown[0] == 28 && !pc.talk.waiting && pc.pane[2].at == pane(0, P::Row));
++        list({ "Deposit Pok\xE9mon", "Withdraw Pok\xE9mon", "Organize Boxes", "Organize Items", "Log Out" }, { D, D + 1, D + 2, D + 3, D + 4 }, false); say(pane(0, P::Help), "Store Pok\xE9mon from your party in the storage\nsystem's Boxes.");
++        for (int i = 0; i < 5; i++) { put(Cu + P::CursorPlace, i, 1); CHECK(G::ReadPc(read, Proc, pc, room) && pc.boxes == (i < 3) && pc.list.cursor == i && pc.list.count == 5 && str(pc.list.label[3]) == "Organize Items" && str(pc.list.label[4]) == "Log Out" && str(pc.talk.line[1]) == "system's Boxes."); }
++        put(Cu + P::CursorPlace, 0, 1); const G::PcSeen choice = [&] { G::PcSeen s; G::ReadPc(read, Proc, s, room); return s; }();
++        // Moved out of the picture by us it reads the same; anywhere else it isn't touched.
++        putf(pane(0, P::Help) + P::PaneY, -90.f - P::Away); CHECK(G::ReadPc(read, Proc, pc, room) && pc.pane[1].y == -90.f); putf(pane(0, P::Help) + P::PaneY, -50.f); CHECK(!G::ReadPc(read, Proc, pc, room) && !pc.up && pc.pane[0].at == 0); putf(pane(0, P::Help) + P::PaneY, -90.f);
++        // A typed message: the printer's own, no list.
++        put(In + P::Step, 0, 4); see(P::Help, false); see(P::Row, true); see(P::Row2, true);
++        { namespace T = G::TalkAt; put(Pr, G::Addr::VtMsgWin, 4); for (u32 i = 4; i < 0x80; i++) put(Pr + i, 0, 1); put(Pr + T::Text, Txt, 4); const std::string w = "Garrett booted up the PC."; put(Txt + 4, Txt + 0x100, 4); put(Txt + 8, 0x100, 2); put(Txt + 10, (u32)w.size(), 2); for (size_t i = 0; i < w.size(); i++) put(Txt + 0x100 + 2 * i, (u8)w[i], 2); put(Txt + 0x100 + 2 * w.size(), 0, 2); put(Pr + T::Rows, 2, 1); put(Pr + T::Lines, 1, 1); put(Pr + T::Step, 4, 1); put(Pr + T::Offset, 7, 4); }
++        CHECK(G::ReadPc(read, Proc, pc, room) && pc.up && !pc.waits && !pc.list.up && !pc.boxes && str(pc.talk.line[0]) == "Garrett booted up the PC." && pc.talk.shown[0] == 7 && pc.pane[3].at == pane(0, P::Row2));
++        put(Pr, 7, 4); CHECK(!G::ReadPc(read, Proc, pc, room) && !pc.up); put(Pr, G::Addr::VtMsgWin, 4);
++        see(P::Row, false); see(P::Row2, false); CHECK(G::ReadPc(read, Proc, pc, room) && pc.up && !pc.talk.up && !pc.list.up); see(P::Help, true); put(In + P::Step, P::StepWait, 4);
++        put(Proc, Base + P::VtProc + 4, 4); CHECK(!G::ReadPc(read, Proc, pc, room)); put(Proc, Base + P::VtProc, 4); put(Base + P::Steps + 8 * P::StepWait, 1, 4); CHECK(!G::ReadPc(read, Proc, pc, room)); put(Base + P::Steps + 8 * P::StepWait, Base + P::WaitCode, 4); CHECK(!G::ReadPc(read, 0, pc, room));
++        put(Ch + P::Count, 6, 4); CHECK(!G::ReadPc(read, Proc, pc, room)); put(Ch + P::Count, 0, 4); CHECK(!G::ReadPc(read, Proc, pc, room)); put(Ch + P::Count, 5, 4); put(Cu + P::CursorPlace, 5, 1); CHECK(!G::ReadPc(read, Proc, pc, room)); put(Cu + P::CursorPlace, 0, 1);
++        {   // Whatever is there.
++            const std::map<u32, u8> good = m; std::mt19937 r(5); const u32 from[] = { Proc, In, Wk, Pi, Ch, Ut, La, Cu, Lay, Lay + 0x10000, pane(0, P::Help), pane(1, 2), pane(1, 0x16), Pr };
++            for (int k = 0; k < 20000; k++) { auto it = m.lower_bound(from[r() % 14] + r() % 0x600); if (it != m.end()) it->second = (u8)r(); if (G::ReadPc(read, Proc, pc, room) && pc.list.up) CHECK(pc.list.count >= 1 && pc.list.count <= 5 && pc.list.cursor < pc.list.count); for (int l = 0; l < 2; l++) CHECK(pc.talk.shown[l] < G::TalkSeen::Longest); if (k % 20 == 19) m = good; }
++            m = good;
++        }
++        // Drawn as the field's; each row under a finger ends on it.
++        const Settings had = GetSettings();
++        for (int style = 0; style < 4; style++)
++        {
++            Settings s = had; s.uiStyle = (UiStyle)style; SetSettings(s); Host::App(true, true); G::Talk talk; u64 t = 9000; talk.Step(choice.talk, choice.list, t); t += 1000; talk.Step(choice.talk, choice.list, t); CHECK(talk.Shown() && talk.Choosing());
++            const auto draw = [&](bool isList) { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, isList ? G::Talk::ListArea() : talk.TalkArea(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); if (isList) talk.DrawList(cv, t); else talk.DrawTalk(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++            const auto has = [&](const std::vector<u8> &l, const std::string &what) { for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
++            const std::vector<u8> box = draw(false), rows = draw(true); CHECK(has(rows, "Organize Boxes") && has(rows, "Organize Items") && has(rows, "Log Out") && has(box, "system's Boxes.")); DumpBars(style, "pc", { box, rows });
++            int ends[5] = {}; for (int y = 0; y < 240; y += 2) { G::Talk c = talk; if (!c.Tap(330, y)) continue; G::ListSeen at = choice.list; G::Talk::Key before = G::Talk::Key::None; for (int i = 0; i < 90; i++) { const G::Talk::Key k = c.Press(); if (k != before && k == G::Talk::Key::Down && at.cursor < 4) at.cursor++; before = k; c.Step(choice.talk, at, t); } ends[at.cursor]++; } for (int i = 0; i < 5; i++) CHECK(ends[i] > 0);
++        }
++        SetSettings(had);
++        {   // The HD Boxes over it: up on its beats, and its list again the moment they are left.
++            G::Flow f; G::Flow::In in; in.scene = "DllPCMenu"; in.hd = true; const G::SceneWindows own = { { "DllPCMenu", G::Window::Off } }; G::Flow::Out o; for (int i = 0; i < 100; i++) { o = f.Step(in, own); CHECK(!o.open && o.window == G::Window::Off && f.Now() == G::Flow::Phase::Field); }
++            for (int turn = 0; turn < 3; turn++) { in.beat = true; int opens = 0; for (int i = 0; i < 40; i++) { o = f.Step(in, own); opens += o.open; CHECK(o.window == G::Window::Off); } CHECK(opens == 1 && f.Now() == G::Flow::Phase::Menu); f.Left(); o = f.Step(in, own); CHECK(!o.open && f.Now() == G::Flow::Phase::Field); in.beat = false; for (int i = 0; i < 20; i++) { o = f.Step(in, own); CHECK(!o.open && !o.close && f.Now() == G::Flow::Phase::Field); } }
++        }
++        h.menu.Close(); h.menu.OpenTo("boxes", 500000); h.Draw(500000 + 2000); CHECK(h.menu.Shown() && h.menu.Press(PartyKey::B, 510000).kind == G::Order::Leave); h.menu.Close();
++    }
+diff --git a/plugin/tests/gen6_save_cases.inc b/plugin/tests/gen6_save_cases.inc
+new file mode 100644
+index 0000000..9d92ce7
+--- /dev/null
++++ b/plugin/tests/gen6_save_cases.inc
+@@ -0,0 +1,48 @@
++    {   // The save screen (Gen6Save.hpp): its card, message and answers, made up the way its own code leaves them.
++        namespace S = G::SaveAt; namespace P = G::PcAt; std::map<u32, u8> m; u16 room[G::TalkRoom];
++        const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
++        const G::MemRead read = [&](u32 a, void *d, u32 n) { if (m.find(a) == m.end()) return h.mem.Read(a, d, n); for (u32 i = 0; i < n; i++) { const auto f = m.find(a + i); ((u8 *)d)[i] = f == m.end() ? 0 : f->second; } return true; };
++        const u32 Base = 0xB00000, Main = 0x900000, Pi = 0x901000, Ut = 0x902000, La = 0x903000, Pr = 0x904000, Txt = 0x905000, An = 0x906000, Li = 0x907000, Ce = 0x908000, Lay = 0x910000, Pane = 0x920000;
++        put(Main, Base + S::VtMain, 4); put(Main + S::Pictures, Pi, 4); put(Main + S::Answers, 0, 4); put(Pi, Base + S::VtPictures, 4); put(Pi + S::Util, Ut, 4); put(Ut + P::Layouts, La, 4); put(Ut + P::Printer, Pr, 4);
++        put(La, Lay, 4); put(Lay + 4, Lay + 0x100, 4); put(Lay + 0x100 + P::Panes, Lay + 0x400, 4); put(Lay + 0x100 + P::PaneInfo, Lay + 0x300, 4); put(Lay + 0x308, Lay + 0x320, 4); put(Lay + 0x320, S::All, 4);
++        const auto pane = [&](u32 k) { return Pane + 0x400 * k; };
++        const auto say = [&](u32 k, const std::string &w) { const u32 p = pane(k); for (size_t i = 0; i < w.size(); i++) put(p + 0x200 + 2 * i, (u8)w[i], 2); put(p + 0x200 + 2 * w.size(), 0, 2); put(p + P::PaneLong, (u32)w.size(), 2); };
++        for (u32 k = 0; k < S::All; k++) { put(Lay + 0x400 + 4 * k, pane(k), 4); put(pane(k) + P::PaneFlags, 1, 1); put(pane(k) + P::PaneText, pane(k) + 0x200, 4); put(pane(k) + P::PaneLong, 0, 2); }
++        say(S::Place, "Oldale Town"); say(0x0C, "Jan. 1, 2027"); say(0x0E, "14"); say(0x10, ":"); say(0x12, "05"); say(0x14, "Badges"); say(0x16, "0"); say(0x1A, "Pok\xE9""dex"); say(0x1C, " 12"); say(0x20, "Play Time"); say(0x22, "  1"); say(0x24, ":"); say(0x26, "28");
++        say(0x36, "Last saved on"); say(0x2E, "Dec. 31, 2026"); say(0x30, "22"); say(0x32, ":"); say(0x34, "41");
++        const auto type = [&](const std::string &w, int shown, int step) { namespace T = G::TalkAt; put(Pr, G::Addr::VtMsgWin, 4); for (u32 i = 4; i < 0x80; i++) put(Pr + i, 0, 1); put(Pr + T::Text, Txt, 4); put(Txt + 4, Txt + 0x100, 4); put(Txt + 8, 0x200, 2); put(Txt + 10, (u32)w.size(), 2); for (size_t i = 0; i < w.size(); i++) put(Txt + 0x100 + 2 * i, (u8)w[i], 2); put(Txt + 0x100 + 2 * w.size(), 0, 2); put(Pr + T::Rows, 2, 1); put(Pr + T::Lines, 1, 1); put(Pr + T::Step, step, 1); put(Pr + T::Offset, shown, 4); };
++        const auto str = [](const u16 *w) { std::string s; while (*w) s += (char)*w++; return s; };
++        type("Would you like to save your progress?", 11, 4); G::SaveSeen sv;
++        CHECK(G::ReadSave(read, Main, sv, room) && sv.up && sv.place == "Oldale Town" && sv.when == "Jan. 1, 2027 14:05" && sv.rows.size() == 4 && !sv.list.up && str(sv.talk.line[0]) == "Would you like to save your progress?" && sv.talk.shown[0] == 11 && !sv.talk.waiting);
++        CHECK(sv.rows[0].value == "0" && sv.rows[1].name == "Pok\u00e9dex" && sv.rows[1].value == "12" && sv.rows[2].value == "1:28" && sv.rows[3].value == "Dec. 31, 2026 22:41");
++        // Before the Pokedex; and once saved the last time goes.
++        put(pane(0x1A) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3); put(pane(0x1A) + P::PaneFlags, 1, 1); put(pane(S::LastTime) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && sv.rows.size() == 3 && sv.rows.back().name == "Play Time"); put(pane(S::LastTime) + P::PaneFlags, 1, 1);
++        // The window closed: no message. The answers.
++        put(pane(S::Window) + P::PaneFlags, 0, 1); CHECK(G::ReadSave(read, Main, sv, room) && !sv.talk.up); put(pane(S::Window) + P::PaneFlags, 1, 1);
++        type("Would you like to save your progress?", 37, 1); put(Main + S::Answers, An, 4); put(An, Li, 4); put(Li, S::VtAnswers, 4); put(Li + S::Columns, 1, 4); put(Li + S::Rows, 2, 4); put(Li + S::Cells, Ce, 4); put(Li + S::Cursor, 0, 4);
++        for (int i = 0; i < 2; i++) { const std::string w = i ? "No" : "Yes"; const u32 b = Ce + 0x200 + 0x100 * i; put(Ce + S::Cell * i + S::CellText, b, 4); put(b + 4, b + 0x40, 4); put(b + 8, 0x10, 2); put(b + 10, (u32)w.size(), 2); for (size_t k = 0; k < w.size(); k++) put(b + 0x40 + 2 * k, (u8)w[k], 2); put(b + 0x40 + 2 * w.size(), 0, 2); }
++        for (int i = 0; i < 2; i++) { put(Li + S::Cursor, i, 4); CHECK(G::ReadSave(read, Main, sv, room) && sv.list.up && sv.list.count == 2 && sv.list.cursor == i && str(sv.list.label[0]) == "Yes" && str(sv.list.label[1]) == "No" && !sv.talk.waiting); }
++        put(Li + S::Cursor, 2, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Li + S::Cursor, 0, 4); put(Li, 1, 4); CHECK(!G::ReadSave(read, Main, sv, room) && !sv.up); put(Li, S::VtAnswers, 4);
++        put(Main + S::Pictures, 0, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Main + S::Pictures, Pi, 4); put(Pi, 3, 4); CHECK(!G::ReadSave(read, Main, sv, room)); put(Pi, Base + S::VtPictures, 4); CHECK(!G::ReadSave(read, 0, sv, room) && !G::ReadSave(read, Main + 4, sv, room));
++        {   const std::map<u32, u8> good = m; std::mt19937 r(7); const u32 from[] = { Main, Pi, Ut, La, Lay, An, Li, Ce, Pr, Txt, pane(S::Place), pane(0x22) };
++            for (int k = 0; k < 20000; k++) { auto it = m.lower_bound(from[r() % 12] + r() % 0x500); if (it != m.end()) it->second = (u8)r(); if (G::ReadSave(read, Main, sv, room)) { CHECK(sv.rows.size() <= 4 && (!sv.list.up || (sv.list.count >= 1 && sv.list.count <= G::ListSeen::Most && sv.list.cursor < sv.list.count))); } if (k % 20 == 19) m = good; } m = good; }
++        CHECK(G::ReadSave(read, Main, sv, room));
++        const Settings had = GetSettings();
++        for (int style = 0; style < 4; style++)
++        {
++            Settings s = had; s.uiStyle = (UiStyle)style; SetSettings(s); Host::App(true, true); u64 t = 9000;
++            G::Pictures p; p.icon = [](u16 sp, u8 f, u8 g, bool e) { return G::IconIndex([](u32 a, void *q, u32 n) { return h.mem.Read(a, q, n); }, sp, f, g, e); };
++            p.load = [](const u16 *w, bool *r, u32 n) { for (u32 i = 0; i < n; i++) { r[i] = false; if (!w[i]) continue; if (!h.cache.Find(w[i])) { UI::PokeIcon ic; std::string er; if (h.icons.Load(w[i], ic, er)) { const u32 one = w[i]; h.cache.Next(&one, 1); h.cache.Store(ic); } } r[i] = h.cache.Find(w[i]) != nullptr; } };
++            G::SaveCard card; card.Setup(read, &h.text, p); card.Step(sv, false, t); CHECK(!card.Shown()); card.Step(sv, true, t); CHECK(card.Shown()); t += 1000; const u32 v = card.Version(); card.Step(sv, true, t); CHECK(card.Version() == v && !card.Moving(t));
++            const UI::Rect at = card.Area(); CHECK(!at.Empty() && at.x >= 0 && at.y >= 0 && (at.w < 360 || at.h < 200) && at.Bottom() <= G::Talk().TalkArea().y + 4);
++            G::Talk talk; talk.Step(sv.talk, sv.list, t); t += 1000; talk.Step(sv.talk, sv.list, t); CHECK(talk.Shown() && talk.Choosing());
++            const auto draw = [&](int what) { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, what == 2 ? card.Area() : what == 1 ? G::Talk::ListArea() : talk.TalkArea(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); if (what == 2) card.Draw(cv, t); else if (what == 1) talk.DrawList(cv, t); else talk.DrawTalk(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++            const auto has = [&](const std::vector<u8> &l, const std::string &what) { for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
++            const std::vector<u8> paper = draw(2), box = draw(0), rows = draw(1); CHECK(has(paper, "Oldale Town") && has(paper, "1:28") && has(paper, "Badges") && has(rows, "Yes")); DumpBars(style, "save", { paper, box, rows });
++        }
++        SetSettings(had);
++        {   // The window: not while ours stands for it.
++            G::Flow f; G::Flow::In in; in.scene = "DllField"; in.hd = true; in.event = true; G::Flow::Out o; in.beat = true; for (int i = 0; i < 20; i++) f.Step(in, {}); f.Launched(); in.beat = false; in.saving = true; in.menuThere = false; in.hdSave = true;
++            for (int i = 0; i < 400; i++) { o = f.Step(in, {}); CHECK(o.window == G::Window::Off); } in.hdSave = false; o = f.Step(in, {}); CHECK(o.window == G::Window::Centred);
++        }
++    }
 diff --git a/plugin/tests/gen6_talk_cases.inc b/plugin/tests/gen6_talk_cases.inc
 new file mode 100644
 index 0000000..a1a9a29
@@ -85015,7 +85796,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..ec622e6
+index 0000000..7868704
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -85039,8 +85820,8 @@ index 0000000..ec622e6
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.10.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.8.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.11.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.9.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
