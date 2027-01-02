@@ -3,14 +3,16 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.11.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, Bart's fix to the file list (TitleStyled.cpp) included, and finishes the PC and the start screen:
+**This is 0.11.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, Bart's fix to the file list (TitleStyled.cpp) included, and finishes the PC and the start screen. It is the build before it (0.13.0 / 0.11.0) with its test fixed: that test stopped with `std::bad_function_call` on other compilers; the plugin itself is the same.
+
+New since 0.12.0 / 0.10.0:
 
 - **Organize Items in HD:** pick up an item, give it to another Pokemon, in the boxes or the party.
 - **Y in the Boxes:** move, take or give an item, release, and "Old box screen" for box names, wallpapers, search and the Battle Box.
 - **The Hall of Fame at the PC in HD.**
 - **The question whether to delete the save** (Up + B + X on the title) in HD.
 
-**Bart:** push this kit to a new branch called `test-0.11.0`, not to main. It takes the place of the build before it.
+**Bart:** push this kit to a new branch called `test-0.11.1`, not to main. It takes the place of the build before it.
 
 All tests pass on a computer, every file compiles for the 3DS, and a new check makes sure that no file is missing from the plugin's list. **Not run on a phone yet.**
 

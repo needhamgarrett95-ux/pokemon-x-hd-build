@@ -2245,7 +2245,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..41df9a3 100644
+index 2fd9395..2158002 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2259,11 +2259,11 @@ index 2fd9395..41df9a3 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.13.0
++SAPPHIRE_VERSION ?= 0.13.1
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.11.0
++SAPPHIRE_VERSION ?= 0.11.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -96159,10 +96159,10 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..417b265
+index 0000000..20ed135
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1018 @@
+@@ -0,0 +1,1021 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -97032,7 +97032,10 @@ index 0000000..417b265
 +                now += 30; if (r() % 6 == 0) { h.menu.Tick(now); h.Draw(now); CHECK(!h.overflow); }
 +                if (h.menu.Now() != G::Page::Boxes) { if (h.menu.Waiting()) h.menu.Done(o, false, now); choose("boxes"); continue; }
 +                if (o.kind == G::Order::None) continue;
-+                CHECK(o.kind == G::Order::Box && h.menu.Waiting());
++                CHECK(h.menu.Waiting());
++                // A tap can open the options (Y) as well: items and release have their own round below.
++                if (o.kind == G::Order::ItemMove || o.kind == G::Order::ItemTake || o.kind == G::Order::ItemGive || o.kind == G::Order::Release) { h.menu.Done(o, false, now); CHECK(everyone() == all); continue; }
++                CHECK(o.kind == G::Order::Box);
 +                const bool out = o.a >= 30, in = o.b >= 30; kinds[out * 2 + in]++;
 +                std::string why; G::Order other = o; other.idA ^= 1; CHECK(!G::Perform(other, g, why)); other = o; other.idB ^= 1; CHECK(!G::Perform(other, g, why)); other = o; other.a = 36; CHECK(!G::Perform(other, g, why));
 +                if (r() % 9 == 0) { h.menu.Done(o, false, now); refused++; }
@@ -97710,7 +97713,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..5a8f689
+index 0000000..6729c8e
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -97734,8 +97737,8 @@ index 0000000..5a8f689
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.1", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.1", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
