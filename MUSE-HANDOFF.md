@@ -3,25 +3,26 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.7.2, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
+**This is 0.8.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds the last battle screens in HD:
 
-- **Ability pop-ups in HD** ("Pikachu's Static"), yours and theirs.
-- **Two people talking at once**: both boxes are HD now, the newer one at the bottom. Before, the second one stayed the game's own.
-- **Left-over arrows of the old text boxes** (black in X, red in Alpha Sapphire) are hidden as long as an HD box is up.
+- **Choosing a target** in double, triple and horde battles, with names and HP. A move that hits several lights all of them.
+- **Forgetting a move** for a new one: both moves' type, PP, power and text, then "Forget it".
+- **Which move an Ether restores.**
+- **Triple battles:** the move list, and Shift.
 
-**Bart:** push this kit to a new branch called `test-0.7.2`, not to main. It takes the place of the build before it.
+**Bart:** push this kit to a new branch called `test-0.8.0`, not to main. It takes the place of the build before it.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. Talk to a few people, and read a sign: no old arrow anywhere.
-2. Somewhere a friend walks with you: fight a Trainer, then see that nobody's old box shows.
-3. A battle with an ability that shows (Pikachu's Static, Intimidate): one HD plate, no old one.
-4. HP still glides, and the bars come in once.
+1. A wild battle as always: text, bars, ability pop-ups, one of each.
+2. Use an Ether on somebody in battle, if you have one: pick the move, by button and by tap.
+3. Level up somebody who knows four moves and learns a fifth: pick one to forget, then once more and say no.
+4. Double, triple and horde battles: whenever you come to one. Pick targets by button and by tap; B goes back.
 
-If something old still shows: a screenshot of it, please, and `stars-x.log`. L + R brings the game's own battle screen for that battle.
+If something is missing or stuck: L + R brings the game's own battle screen for that battle. Then a screenshot, please, and `stars-x.log`.
 
-Still the game's own in battles: choosing a target, a move to forget, which move for an Ether, the moves in triple and rotation battles. They come next.
+Still the game's own in battles: the move list in rotation battles and the turn timer of online battles.
 
 ## Muse: build it
 

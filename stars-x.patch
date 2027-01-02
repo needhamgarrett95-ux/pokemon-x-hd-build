@@ -561,10 +561,10 @@ index 0000000..c321e7c
 +}
 diff --git a/plugin/Includes/Gen6Battle.hpp b/plugin/Includes/Gen6Battle.hpp
 new file mode 100644
-index 0000000..d5d38b9
+index 0000000..2680d9b
 --- /dev/null
 +++ b/plugin/Includes/Gen6Battle.hpp
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,229 @@
 +#pragma once
 +
 +// The HD battle buttons over Alpha Sapphire's own battle (docs/ALPHA-SAPPHIRE.md): FIGHT / BAG / POKEMON / RUN and the
@@ -582,6 +582,7 @@ index 0000000..d5d38b9
 +#include "Gen6Menu.hpp"
 +#include "Screens/BattleHud.hpp"
 +#include "Screens/BattlePanelStyled.hpp"
++#include "Screens/MoveLearnStyled.hpp"
 +
 +namespace OneScreen
 +{
@@ -595,6 +596,10 @@ index 0000000..d5d38b9
 +                         VtPartyList = 0xE5F04, VtPartyChoice = 0xE5B5C, VtRestore = 0xE5B80, VtStatus = 0xE5A54,
 +                         VtPockets = 0xE5B38, VtItems = 0xE5EBC, VtItem = 0xE5E98,
 +                         VtQuestion = 0xE5E44;
++        // Whom a move is for (two, three a side; one against five), three a side's own move list, a move to forget and the
++        // look at it, which move an Ether is for; and a word of the code of each of the first three, which leads to its table.
++        static const u32 VtTarget[3] = { 0xE5C8C, 0xE5CD0, 0xE5C48 }, VtMovesTriple = 0xE5D14, VtMovesRotation = 0xE5D70, VtForget = 0xE5BC8, VtForgetAsk = 0xE5BA4,
++                         VtEther = 0xE5EE0, TargetPool[3] = { 0x56390, 0x55ECC, 0x56808 };
 +        // The screens object: how big, and whose part of it says what is open now (its own screens behind it): the party's two, the
 +        // Bag, a question, a move to forget (and how many screens that has).
 +        static const u32 ScreensSize = 0x288, PartyOwner[2] = { 0xA8, 0x144 }, BagNow = 0x1F0, QuestionNow = 0x240, ForgetNow = 0x26C;
@@ -617,6 +622,8 @@ index 0000000..d5d38b9
 +        static const u32 VtMainProc = 0xDADAC, VtView = 0xDAF9C, VtCommand = 0xDB260, VtMoves = 0xDB360,
 +                         VtPartyList = 0xDB650, VtPartyChoice = 0xDB2D0, VtRestore = 0xDB2F4, VtStatus = 0xDB1C8,
 +                         VtPockets = 0xDB2AC, VtItems = 0xDB608, VtItem = 0xDB5E4, VtQuestion = 0xDB590;
++        static const u32 VtTarget[3] = { 0xDB400, 0xDB444, 0xDB3BC }, VtMovesTriple = 0xDB488, VtMovesRotation = 0xDB4E4, VtForget = 0xDB33C, VtForgetAsk = 0xDB318,
++                         VtEther = 0xDB62C, TargetPool[3] = { 0x51354, 0x50E90, 0x517CC };
 +        static const u32 ScreensSize = 0x280, PartyOwner[2] = { 0xA8, 0x140 }, BagNow = 0x1EC, QuestionNow = 0x23C, ForgetNow = 0x268;
 +        static const int ForgetParts = 2;
 +        static const u32 Gauge = 0x280, VtGauge = 0xDA9B4, BarList = 0x798, VtBar = 0xDAB18, VtBarOwn = 0xDAB4C;
@@ -629,14 +636,15 @@ index 0000000..d5d38b9
 +#endif
 +        static const u32 ProcMain = 0x3C, MainView = 0x14, MainClient = 0x815, MainParties = 0x42C, PartySize = 0x1C;
 +        static const u32 WinPrinter = 0x10, WinArrow = 0x14, WinLayout = 0x20, LevelLayout = 0x18;
-+        static const u32 ViewScreens = 0x190, ScreensMode = 0x78, ScreensCommand = 0x7C, ScreensMoves = 0x80;
++        static const u32 ViewScreens = 0x190, ScreensMode = 0x78, ScreensCommand = 0x7C, ScreensMoves = 0x80, ScreensTarget = 0x84;
 +    }
 +
 +    struct BattleSnap
 +    {
 +        // Party: whom to send out; Choice: what about that one; Summary: a look at it; Bag; Pick: the item on whom;
 +        // Question: one of two answers.
-+        enum class Page : u8 { None, Command, Moves, Party, Choice, Summary, Bag, Pick, Question };
++        // Target: whom a move is for; Ether: which move it restores; Forget: a move for a new one, ForgetAsk: is it sure?
++        enum class Page : u8 { None, Command, Moves, Target, Ether, Forget, ForgetAsk, Party, Choice, Summary, Bag, Pick, Question };
 +        bool in = false;            // a battle whose every part is where it should be
 +        u32 base = 0, screens = 0, main = 0;    // DllBattle, what its windows hang on, and the battle's main part
 +        Page page = Page::None;     // which of the two waits for a choice
@@ -647,6 +655,14 @@ index 0000000..d5d38b9
 +        u8 cursor = 0;              // the game's: command 0 fight, 1 Bag, 2 Pokemon, 3 run; moves 0-3, 4 Mega, 5 back, 6 info
 +        u32 cursorAt = 0;           // where that byte is
 +        u32 ways = 0;               // the game's note of where each direction leads from each place: 4 bytes a place
++        static const int MostPlaces = 12;
++        u8 places = 0;              // how many places that has
++        u8 nav[4 * MostPlaces] = {};    // Target: the game's own way, from its table
++        // Target: who stands where, as the page shows them (theirs, ours, each from the left), and the button that means each (0xFF: none).
++        struct Aim { u32 fighter = 0; u8 button = 0xFF; } aim[6];
++        u8 aims = 0;                // 4 or 6
++        bool shift = false;         // Moves, in a triple battle: to the middle
++        u16 fresh = 0;              // Forget: the new move
 +        bool back = false, bagOff = false;      // the second of two: RUN is BACK; no Bag in this battle
 +        bool mega = false, megaOn = false;
 +        u8 count = 0;
@@ -680,7 +696,7 @@ index 0000000..d5d38b9
 +    // Where up, down, left and right lead on the page that is up, to fit the art: POKEMON above FIGHT above BAG, RUN at their
 +    // lower left; the moves one under the other, Mega Evolution left of them. Returns how many bytes of `out` count.
 +    // A place that leads to itself: nothing happens. `move`: the one the cursor was on last.
-+    int Directions(const BattleSnap &snap, u8 move, u8 out[28]);
++    int Directions(const BattleSnap &snap, u8 move, u8 out[4 * BattleSnap::MostPlaces]);
 +
 +    // How a move of this type does against these two: 0 nothing, 1 normal, 2 more, 3 less.
 +    u8 EffectOn(u8 move, const u8 types[2]);
@@ -765,6 +781,16 @@ index 0000000..d5d38b9
 +        int m_from = -1;
 +        u32 m_version = 1;
 +        Screens::Hud::MovePlate m_plates[4];
++        void FillTargets(void);
++        void FillForget(void);
++        Screens::LearnView Learn(void) const;
++        Screens::Hud::TargetHex m_hex[6];
++        Screens::LearnSnapshot m_learn;
++        bool m_hexIn[6] = {};
++        u64 m_learnAt = 0;
++        Screens::LearnClock LearnClockNow(u64 now) const;
++        u8 m_row = 0;               // Forget: the row chosen, for the question after it
++        int AimAt(u8 button) const;
 +    };
 +}
 +}
@@ -1519,10 +1545,25 @@ index 0000000..7283ae2
 +}
 +}
 diff --git a/plugin/Includes/Screens/BattleHud.hpp b/plugin/Includes/Screens/BattleHud.hpp
-index 64e4b6a..dc62a62 100644
+index 64e4b6a..7934dac 100644
 --- a/plugin/Includes/Screens/BattleHud.hpp
 +++ b/plugin/Includes/Screens/BattleHud.hpp
-@@ -210,6 +210,7 @@ namespace Hud
+@@ -202,6 +202,14 @@ namespace Hud
+     void DrawTargets(UI::Canvas &canvas, const TargetHex hex[4], Look look, int cursor, const Clock &c,
+                      const std::string &pick, const std::string &back);
+     int TargetAt(s32 x, s32 y, Look look = Look::D);
++    // Three a side (the Gen 6 build: triple and horde battles): the same, smaller; theirs 0-2, ours 3-5, from the left.
++    UI::Rect TargetBox6(Look look = Look::D);
++    void DrawTargets6(UI::Canvas &canvas, const TargetHex hex[6], Look look, int cursor, const Clock &c, const std::string &pick, const std::string &back);
++    int TargetAt6(s32 x, s32 y, Look look = Look::D);
++    // A triple battle's "Shift" over the move list.
++    UI::Rect ShiftBox(Look look = Look::D);
++    void DrawShift(UI::Canvas &canvas, const std::string &text, Look look, bool selected, const Clock &c);
++    bool ShiftAt(s32 x, s32 y, Look look = Look::D);
+ 
+     // --- HP plates, gauges and party rails (§1 "Foe HP plate", "Player HP plate", "Gauge and rail") ---
+     struct HpPlate
+@@ -210,6 +218,7 @@ namespace Hud
          u8 level = 0;
          u8 gender = 2;          // 0 male, 1 female, 2 none
          u16 hp = 0, maxHp = 0;
@@ -1530,7 +1571,7 @@ index 64e4b6a..dc62a62 100644
          float lag = -1.f;       // the lag bar's fraction (< 0: = the fill)
          int exp = -1;           // player: 0..1000, < 0 none
          u16 icon = 0;           // E: the box icon in the plate's gem (UI/IconService), 0 none
-@@ -288,6 +289,10 @@ namespace Hud
+@@ -288,6 +297,10 @@ namespace Hud
                            int railCount, float alpha = 1.f, const PlateMotion *motion = nullptr, const PartyGem *gems = nullptr,
                            const TrayMotion &marks = TrayMotion());
  
@@ -1745,13 +1786,13 @@ index 0000000..e602e97
 +}
 diff --git a/plugin/Includes/UI/RegionArt.inc b/plugin/Includes/UI/RegionArt.inc
 new file mode 100644
-index 0000000..c355bcb
+index 0000000..c958206
 --- /dev/null
 +++ b/plugin/Includes/UI/RegionArt.inc
 @@ -0,0 +1,28 @@
 +// Names of the pictures in art/ui/region-*, sorted (tools/region-art/make.py). left_*, knob_*: only this look has them.
 +    "b_card", "b_opt", "b_panel", "b_party",
-+    "b_row", "bl_card", "bl_level", "bl_opt",
++    "b_row", "bl_card", "bl_confirm", "bl_level", "bl_opt",
 +    "bl_opt_run", "bl_opt_run_sel", "bl_panel", "bl_popup_2",
 +    "bl_popup_3", "bl_row", "bl_talk_box", "bl_talk_flora",
 +    "bl_talk_list_1", "bl_talk_list_2", "bl_talk_list_3", "bl_talk_list_4",
@@ -1841,7 +1882,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..d14a5ce 100644
+index 2fd9395..830cea9 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1855,11 +1896,11 @@ index 2fd9395..d14a5ce 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.9.2
++SAPPHIRE_VERSION ?= 0.10.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.7.2
++SAPPHIRE_VERSION ?= 0.8.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -1887,7 +1928,7 @@ index 2fd9395..d14a5ce 100644
  CPPFILES        := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
  SFILES          := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 +ifneq ($(SD_GEN6),0)
-+SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
++SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp MoveLearnStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
 +                  Buttons.cpp Cursor.cpp Demo.cpp Design.cpp Device.cpp DexStyled.cpp Font.cpp Game.cpp \
 +                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp Gen6Talk.cpp \
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
@@ -2485,10 +2526,10 @@ index 0000000..7e646ce
 +}
 diff --git a/plugin/Sources/Gen6Battle.cpp b/plugin/Sources/Gen6Battle.cpp
 new file mode 100644
-index 0000000..d1b8c9f
+index 0000000..0221afa
 --- /dev/null
 +++ b/plugin/Sources/Gen6Battle.cpp
-@@ -0,0 +1,1024 @@
+@@ -0,0 +1,1294 @@
 +// The HD battle buttons over Alpha Sapphire's own battle (Gen6Battle.hpp).
 +
 +#include "Gen6Finger.hpp"
@@ -2552,6 +2593,14 @@ index 0000000..d1b8c9f
 +
 +    // The game's cursor keeps a list of its own beside its table of directions, for "back to where I came from". It asks that
 +    // one first; 0xFF there means the table's word counts.
++    static u32 WaysOf(const MemRead &read, u32 cursor, u8 &places)
++    {
++        u32 list = 0, count = 0;
++        places = 0;
++        if (!Word(read, cursor + 0xC, list) || list == 0 || !Word(read, cursor + 0x10, count) || count == 0 || count > (u32)BattleSnap::MostPlaces) return 0;
++        places = (u8)count;
++        return list;
++    }
 +    static u32 Ways(const MemRead &read, u32 cursor, u32 places)
 +    {
 +        u32 list = 0, count = 0;
@@ -2670,6 +2719,35 @@ index 0000000..d1b8c9f
 +            s.page = BPage::Summary;
 +            return;
 +        }
++        case Battle::VtEther:
++        {
++            u32 fighter = 0;
++            u8 line[3 * 14 + 4], count = 0;
++            if (!read(now, app, 0xF0)) return;
++            s.settling = true;
++            if (!Ready(read, app, { 0xEC, 0xDC, 0xE4, 0xE8 }, 0, 4, s) || (fighter = Get32(app + 0xD4)) == 0 || !Word(read, fighter, s.mon) || s.mon == 0
++                || !read(fighter + 0x152, &count, 1) || count < 1 || count > 4 || !read(fighter + 0x11C, line, sizeof(line)))
++                return;
++            s.count = count;
++            for (int i = 0; i < count; i++) { s.move[i].id = (u16)(line[14 * i] | line[14 * i + 1] << 8); s.move[i].pp = line[14 * i + 2]; s.move[i].max = line[14 * i + 3]; }
++            s.ways = WaysOf(read, Get32(app + 0xE8), s.places);
++            s.page = BPage::Ether;
++            return;
++        }
++        case Battle::VtForget:
++        case Battle::VtForgetAsk:
++        {
++            const bool ask = table - base == Battle::VtForgetAsk;
++            u32 owner = 0;
++            if (!read(now, app, 0xFC)) return;
++            s.settling = true;
++            if (!Ready(read, app, { 0xF0, 0xE0, 0xE8, 0xEC }, 0, 11, s) || (owner = Get32(app + 0xF4)) == 0 || !Word(read, owner, s.mon) || s.mon == 0) return;
++            s.fresh = (u16)(app[0xF8] | app[0xF9] << 8);
++            if (s.fresh == 0 || s.fresh > 1000) return;
++            s.ways = WaysOf(read, Get32(app + 0xEC), s.places);
++            s.page = ask ? BPage::ForgetAsk : BPage::Forget;
++            return;
++        }
 +        case Battle::VtRestore:
 +            if (!read(now, app, 0xF4)) return;
 +            w.stage = 4;
@@ -2709,6 +2787,53 @@ index 0000000..d1b8c9f
 +        if (!w.says) s.page = BPage::Bag;
 +    }
 +
++    // Whom a move is for. The game's table has a row for each attacker and kind of target: first which button means each place
++    // (from the left: theirs, then ours), then the buttons (is it there), then where each direction leads from each.
++    static void ReadTarget(const MemRead &read, u32 base, u32 now, BattleSnap &s)
++    {
++        u32 table = 0, rows = 0;
++        u8 app[0xF8], row[8 + 11 * 24 + 11 * 8], bars[24];
++        if (now == 0 || !Word(read, now, table)) return;
++        int kind = 0;
++        while (kind < 3 && table != base + Battle::VtTarget[kind]) kind++;
++        if (kind == 3 || !read(now, app, sizeof(app)) || Get32(app + 0xEC) == 0) return;
++        if (!Waits(read, app, 0xF4, 0xE4, 0xEC)) return;
++        s.prompt = true;        // it asks: what can't be read below is the game's own, in the window
++        static const u8 Places[3][6] = { { 3, 1, 0, 2, 0, 0 }, { 5, 3, 1, 0, 2, 4 }, { 4, 3, 2, 5, 0, 1 } };
++        static const u32 Row[3] = { 0x128, 0x168, 0x128 }, Attacker[3] = { 0x1158, 0x1518, 0 };
++        const u32 buttons = kind == 1 ? 11 : 9, back = buttons - 1, attacker = app[0xD6], target = app[0xD7];
++        const u32 cursor = Get32(app + 0xF0);
++        u8 at = 0xFF;
++        if ((kind != 2 && attacker > (kind == 0 ? 1u : 2u)) || target > 14 || cursor == 0 || !Word(read, base + Battle::TargetPool[kind], rows) || rows == 0
++            || !read(rows + (kind == 2 ? 0 : attacker * Attacker[kind]) + target * Row[kind], row, 8 + buttons * 24 + buttons * 8) || !read(cursor + 0x14, &at, 1) || at >= buttons
++            || !read(s.screens + Battle::BarList, bars, sizeof(bars)))
++            return;
++        s.aims = kind == 0 ? 4 : 6;
++        bool any = false;
++        for (int i = 0; i < s.aims; i++)
++        {
++            BattleSnap::Aim &a = s.aim[i];
++            const u32 bar = Get32(bars + 4 * Places[kind][i]);
++            const u8 button = row[1 + i];
++            if (bar == 0 || !Word(read, bar + 0xC, a.fighter)) a.fighter = 0;
++            a.button = button < back && row[8 + 24 * button] != 0 ? button : (u8)0xFF;
++            any = any || a.button != 0xFF;
++        }
++        if (!any) return;
++        for (u32 i = 0; i < buttons; i++)
++            for (int way = 0; way < 4; way++)
++            {
++                // Never to "back": that is B.
++                const u8 to = row[8 + buttons * 24 + 8 * i + 4 + way];
++                s.nav[4 * i + way] = to < back ? to : (u8)i;
++            }
++        s.cursor = at;
++        s.cursorAt = cursor + 0x14;
++        s.ways = WaysOf(read, cursor, s.places);
++        if (s.places != buttons) s.ways = 0;
++        s.page = BPage::Target;
++    }
++
 +    // Who has them: the party after a faint, the party from the button, the Bag, a question.
 +    static void ReadPanels(const MemRead &read, u32 base, u32 view, const u8 *c, BattleSnap &s)
 +    {
@@ -2716,10 +2841,24 @@ index 0000000..d1b8c9f
 +            if (s.page == BPage::None && !s.settling && !s.walk.says && s.walk.stage == 0) ReadPanel(read, base, view, c, Get32(c + owner + 0x50), owner + 0x54, owner + 0x74, s);
 +        if (s.page == BPage::None && !s.settling && !s.walk.says && s.walk.stage == 0) ReadPanel(read, base, view, c, Get32(c + Battle::BagNow), Battle::BagNow + 4, Battle::BagNow + 0x14, s);
 +        if (s.page == BPage::None && !s.settling && !s.walk.says && s.walk.stage == 0) ReadPanel(read, base, view, c, Get32(c + Battle::QuestionNow), Battle::QuestionNow + 4, Battle::QuestionNow + 4, s);
++        if (s.page == BPage::None && !s.settling && !s.walk.says && s.walk.stage == 0) ReadPanel(read, base, view, c, Get32(c + Battle::ForgetNow), Battle::ForgetNow + 4, Battle::ForgetNow + 4, s);
 +    }
 +
-+    int Directions(const BattleSnap &snap, u8 move, u8 out[28])
++    int Directions(const BattleSnap &snap, u8 move, u8 out[4 * BattleSnap::MostPlaces])
 +    {
++        const int places = std::min<int>(snap.places, BattleSnap::MostPlaces);
++        const auto stay = [&] { for (int i = 0; i < 4 * places; i++) out[i] = (u8)(i / 4); };
++        if (snap.page == BPage::Target) { std::copy(snap.nav, snap.nav + 4 * places, out); return 4 * places; }
++        if (snap.page == BPage::ForgetAsk) { stay(); return 4 * places; }       // one answer, or B
++        if (snap.page == BPage::Forget || snap.page == BPage::Ether)
++        {
++            // One under the other; the new move last.
++            const int n = snap.page == BPage::Forget ? 5 : snap.count;
++            stay();
++            for (int i = 0; i < n && i < places; i++) { out[4 * i] = (u8)((i + n - 1) % n); out[4 * i + 1] = (u8)((i + 1) % n); }
++            for (int i = n; i < places; i++) { out[4 * i] = (u8)(n - 1); out[4 * i + 1] = 0; }
++            return 4 * places;
++        }
 +        if (snap.page == BPage::Command)
 +        {
 +            enum : u8 { Fight, Bag, Mon, Run };
@@ -2736,6 +2875,14 @@ index 0000000..d1b8c9f
 +            if (i < n) { o[0] = (u8)((i + n - 1) % n); o[1] = (u8)((i + 1) % n); o[2] = snap.mega ? 4 : i; o[3] = i; }
 +            else if (i == 4) { o[0] = o[1] = o[2] = i; o[3] = last; }
 +            else { o[0] = (u8)(n - 1); o[1] = 0; o[2] = snap.mega ? 4 : last; o[3] = last; }
++        }
++        // A triple battle's "Shift" (7) stands over the list.
++        if (places == 8)
++        {
++            u8 *const o = out + 28;
++            o[0] = (u8)(n - 1); o[1] = 0; o[2] = snap.mega ? 4 : 7; o[3] = 7;
++            if (snap.shift) { out[0] = 7; out[4 * (n - 1) + 1] = 7; }
++            return 32;
 +        }
 +        return 28;
 +    }
@@ -2786,13 +2933,16 @@ index 0000000..d1b8c9f
 +                s.ways = Ways(read, cursor, 4);
 +            }
 +        }
-+        if (moves != 0 && Word(read, moves, table) && table == base + B::VtMoves && read(moves, app, 0x10C))
++        // A rotation battle's own list shows three Pokemon's moves: the game's, in the window.
++        if (moves != 0 && Word(read, moves, table) && table == base + B::VtMovesRotation && read(moves, app, 0x10C) && Waits(read, app, 0x104, 0xF4, 0xFC)) s.prompt = true;
++        const bool triple = table == base + B::VtMovesTriple;
++        if (moves != 0 && (table == base + B::VtMoves || triple) && read(moves, app, 0x10C))
 +        {
 +            s.moveResult = app[0xE3];
 +            s.mega = app[0xD5] != 0 && app[0xD6] != 0 && app[0xD7] == 0;
 +            s.megaOn = s.mega && app[0xE5] != 0;
 +            u8 at = 0;
-+            if (app[0xD9] == 0 && Waits(read, app, 0x104, 0xF4, 0xFC) && (cursor = Get32(app + 0x100)) != 0 && read(cursor + 0x14, &at, 1) && at < 7)
++            if (app[0xD9] == 0 && Waits(read, app, 0x104, 0xF4, 0xFC) && (cursor = Get32(app + 0x100)) != 0 && read(cursor + 0x14, &at, 1) && at < (triple ? 8 : 7))
 +            {
 +                // Who chooses: a place in our client's party; opposite in a single battle stands the other one's first.
 +                u8 client = 0xFF, party[B::PartySize], line[3 * 14 + 4], count = 0;
@@ -2815,10 +2965,13 @@ index 0000000..d1b8c9f
 +                    s.page = BPage::Moves;
 +                    s.cursor = at;
 +                    s.cursorAt = cursor + 0x14;
-+                    s.ways = Ways(read, cursor, 7);
++                    s.ways = Ways(read, cursor, triple ? 8 : 7);
++                    s.places = triple ? 8 : 7;
++                    s.shift = triple && Usable(read, Get32(app + 0xFC), 7);
 +                }
 +            }
 +        }
++        if (s.page == BPage::None) ReadTarget(read, base, Get32(c + B::ScreensTarget), s);
 +        if (s.page == BPage::None) ReadPanels(read, base, view, c, s);
 +        return s;
 +    }
@@ -2848,6 +3001,8 @@ index 0000000..d1b8c9f
 +
 +    void BattlePage::Fill(void)
 +    {
++        if (m_page == BPage::Target) { FillTargets(); return; }
++        if (m_page == BPage::Forget || m_page == BPage::ForgetAsk) { FillForget(); return; }
 +        u8 types[2] = { 0xFF, 0xFF };
 +        Pk7 foe;
 +        if (m_text != nullptr && m_snap.foe != 0 && ReadMon(m_read, m_snap.foe, foe) && foe.form != Pk7Form::Invalid)
@@ -2871,6 +3026,89 @@ index 0000000..d1b8c9f
 +        }
 +    }
 +
++    static std::string NickOf(const Pk7 &mon, const Library *text)
++    {
++        char nick[3 * 13 + 1];
++        Utf16ToUtf8(mon.nickname, 13, nick, sizeof(nick));
++        return nick[0] != 0 || text == nullptr ? std::string(nick) : text->Species(mon.species);
++    }
++
++    static std::string MoveWords(u16 id)
++    {
++        const UI::GameAssets *assets = UI::GetGameAssets();
++        return assets != nullptr && id < assets->moveDescriptions.size() ? assets->moveDescriptions[id] : std::string();
++    }
++
++    int BattlePage::AimAt(u8 button) const
++    {
++        for (int i = 0; i < m_snap.aims; i++) if (m_snap.aim[i].button == button) return i;
++        return -1;
++    }
++
++    void BattlePage::FillTargets(void)
++    {
++        for (int i = 0; i < 6; i++)
++        {
++            Hud::TargetHex &h = m_hex[i];
++            h = Hud::TargetHex();
++            const BattleSnap::Aim &a = m_snap.aim[i];
++            u8 raw[0x1C];
++            if (i >= m_snap.aims || a.fighter == 0 || !m_read(a.fighter, raw, sizeof(raw))) continue;
++            const u16 max = (u16)(raw[0xE] | raw[0xF] << 8), hp = (u16)(raw[0x10] | raw[0x11] << 8);
++            const u32 shown = Get32(raw + 4) != 0 && (raw[0x1B] & 0x40) != 0 ? Get32(raw + 4) : Get32(raw);
++            Pk7 mon;
++            if (shown == 0 || max == 0 || hp > max || (hp == 0 && a.button == 0xFF) || !ReadMon(m_read, shown, mon) || mon.form == Pk7Form::Invalid) continue;
++            h.present = true;
++            h.selectable = a.button != 0xFF;
++            h.foe = i < m_snap.aims / 2 || (m_snap.mode == 4 && i != 4);     // a horde stands on both rows, we in the middle of the second
++            h.name = NickOf(mon, m_text);
++            h.hp = hp;
++            h.maxHp = max;
++            if (m_pic.icon) h.icon = m_pic.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, false);
++        }
++    }
++
++    void BattlePage::FillForget(void)
++    {
++        Screens::LearnSnapshot &l = m_learn;
++        l = Screens::LearnSnapshot();
++        const auto move = [this](u16 id, u8 pp, u8 max) {
++            Screens::LearnMove m;
++            const UI::MoveInfo info = UI::GetGameAssets() != nullptr ? UI::GetGameAssets()->Move(id) : UI::MoveInfo();
++            m.move = id;
++            m.name = m_text != nullptr ? m_text->Move(id) : std::string();
++            m.pp = pp;
++            m.maxPp = max;
++            if (info.valid) { m.type = info.type; m.category = info.category; m.power = info.power; m.accuracy = info.accuracy; m.pp = max == 0 ? info.pp : pp; m.maxPp = max == 0 ? info.pp : max; }
++            return m;
++        };
++        Pk7 mon;
++        if (!ReadMon(m_read, m_snap.mon, mon) || mon.form == Pk7Form::Invalid) return;
++        l.monName = NickOf(mon, m_text);
++        for (int i = 0; i < 4 && mon.moves[i] != 0; i++)
++        {
++            l.moves[i] = move(mon.moves[i], 0, 0);
++            const int base = l.moves[i].maxPp;
++            l.moves[i].maxPp = (u8)std::min(99, base + base * mon.ppUps[i] / 5);
++            l.moves[i].pp = mon.pp[i];
++            l.cursorDescriptions[i] = MoveWords(mon.moves[i]);
++            l.moveCount = (u8)(i + 1);
++        }
++        l.newMove = move(m_snap.fresh, 0, 0);
++        l.newDescription = l.cursorDescriptions[4] = MoveWords(m_snap.fresh);
++        l.uiStyle = GetSettings().uiStyle;
++    }
++
++    Screens::LearnView BattlePage::Learn(void) const
++    {
++        Screens::LearnView v;
++        v.page = m_page == BPage::ForgetAsk ? Screens::LearnPage::Confirm : Screens::LearnPage::Choose;
++        v.honey = TheLook() == Hud::Look::E;
++        v.snap = &m_learn;
++        v.cursor = m_page == BPage::ForgetAsk ? m_row : m_snap.cursor <= 4 ? m_snap.cursor : m_row;
++        return v;
++    }
++
 +    void BattlePage::Step(const BattleSnap &read, u64 now)
 +    {
 +        if (!read.in) { Leave(); return; }
@@ -2883,7 +3121,7 @@ index 0000000..d1b8c9f
 +            if (!m_own) snap.page = BPage::None;
 +            if (snap.walk.stage == 1 || snap.walk.stage == 4) m_restore = snap.walk.stage == 4;
 +        }
-+        else if (!snap.settling && !snap.walk.says && snap.page != BPage::Pick)
++        else if (!snap.settling && !snap.walk.says && snap.page != BPage::Pick && snap.page != BPage::Ether)
 +        {
 +            m_own = true;
 +            m_go = Go::Stay;
@@ -2928,11 +3166,13 @@ index 0000000..d1b8c9f
 +            m_window = false;
 +            m_promptAt = 0;
 +            m_goneAt = 0;
++            if (snap.page == BPage::Forget && snap.cursor <= 4) m_row = snap.cursor;
 +            if (fresh)
 +            {
 +                const bool panel = Panel();
 +                const BPage before = m_page;
 +                if (before != snap.page || snap.page == BPage::Command) m_shownAt = now;
++                if ((snap.page == BPage::Forget && before != BPage::ForgetAsk) || (snap.page == BPage::ForgetAsk && before != BPage::Forget)) m_learnAt = now;     // the panel comes in once
 +                m_page = snap.page;
 +                m_from = -1;
 +                m_cursorAt = 0;
@@ -2970,7 +3210,10 @@ index 0000000..d1b8c9f
 +            {
 +                bool same = snap.mon == was.mon && snap.foe == was.foe && snap.count == was.count;
 +                for (int i = 0; i < 4; i++) same = same && snap.move[i].id == was.move[i].id && snap.move[i].pp == was.move[i].pp;
++                same = same && snap.fresh == was.fresh && snap.aims == was.aims;
++                for (int i = 0; i < snap.aims; i++) same = same && snap.aim[i].fighter == was.aim[i].fighter && snap.aim[i].button == was.aim[i].button;
 +                if (!same) { Fill(); m_version++; }
++                if (snap.shift != was.shift) m_version++;
 +                if (snap.cursor != was.cursor) { m_from = was.cursor; m_cursorAt = now; m_version++; }
 +                if (snap.megaOn != was.megaOn) { m_megaAt = now; m_version++; }
 +                if (snap.back != was.back || snap.bagOff != was.bagOff || snap.mega != was.mega) m_version++;
@@ -2983,9 +3226,8 @@ index 0000000..d1b8c9f
 +        {
 +            m_goneAt = now;
 +            // After a command it is the next page, the end or ours anyway; anything else brings the window itself (prompt).
-+            // After a move: back, the turn, or whom it is for.
 +            if (m_page == BPage::Command) { if (snap.commandResult == 0) m_fightAt = now; }
-+            else if (m_page == BPage::Moves) m_window = !(snap.moveResult == 0 || (snap.moveResult == 1 && snap.mode == 0));
++            // (Whom a move is for is ours too; what isn't says so itself, as a prompt.)
 +            m_snap.cursor = was.cursor;
 +            m_version++;
 +        }
@@ -2997,7 +3239,17 @@ index 0000000..d1b8c9f
 +    {
 +        if (m_page == BPage::Question) return Hud::SwitchPlatesBox(TheLook());
 +        if (Panel()) return Screens::BattlePanelBox(1.f);
-+        return m_page == BPage::Moves ? Hud::MovesBox(TheLook()) : Hud::CommandBox(TheLook());
++        if (m_page == BPage::Target) return m_snap.aims == 6 ? Hud::TargetBox6(TheLook()) : Hud::TargetBox(TheLook());
++        if (m_page == BPage::Forget || m_page == BPage::ForgetAsk) return Screens::MoveLearnBox(Screens::LearnPage::Choose, false, TheLook() == Hud::Look::E, 1.f);
++        if (m_page == BPage::Command) return Hud::CommandBox(TheLook());
++        UI::Rect r = Hud::MovesBox(TheLook());
++        if (m_snap.shift)
++        {
++            const UI::Rect over = Hud::ShiftBox(TheLook());
++            const int x = std::min(r.x, over.x), y = std::min(r.y, over.y), right = std::max(r.Right(), over.Right()), bottom = std::max(r.Bottom(), over.Bottom());
++            r = UI::Rect{ x, y, right - x, bottom - y };
++        }
++        return r;
 +    }
 +
 +    static Hud::Clock ClockOf(u64 shown, u64 moved, u64 gone, int from, u64 now)
@@ -3011,12 +3263,26 @@ index 0000000..d1b8c9f
 +        return c;
 +    }
 +
++    Screens::LearnClock BattlePage::LearnClockNow(u64 now) const
++    {
++        Screens::LearnClock l;
++        l.shown = Since(m_learnAt, now);
++        l.cursor = Since(m_cursorAt, now);
++        l.from = m_from > 4 ? -1 : m_from;
++        if (m_page == BPage::ForgetAsk) { l.ask = Since(m_shownAt, now); l.from = -1; }
++        l.still = UI::StyleD::CurrentMotion() == UI::Entrance::Motion::Off;
++        l.reduced = Still();
++        return l;
++    }
++
 +    bool BattlePage::Moving(u64 now) const
 +    {
 +        if (!Shown()) return false;
 +        const Hud::Clock c = ClockOf(m_shownAt, m_cursorAt, m_goneAt, m_from, now);
 +        if (m_page == BPage::Question) return Hud::SwitchPromptMoving(c);
 +        if (Panel()) return Screens::BattlePanelMoving(PanelClock(now));
++        if (m_page == BPage::Forget || m_page == BPage::ForgetAsk) return Screens::MoveLearnMoving(LearnClockNow(now));
++        if (m_page == BPage::Target) return c.shown < 0.7f || c.cursor < 0.2f;
 +        return m_page == BPage::Command ? Hud::CommandsMoving(c) : Hud::MovesMoving(c, -1.f) || Since(m_megaAt, now) < 0.2f;
 +    }
 +
@@ -3382,6 +3648,15 @@ index 0000000..d1b8c9f
 +
 +    void BattlePage::Tick(void)
 +    {
++        if (m_page == BPage::Target && m_pic.load)
++        {
++            u16 wanted[6] = {};
++            bool ready[6] = {};
++            for (int i = 0; i < 6; i++) wanted[i] = m_hex[i].icon;
++            m_pic.load(wanted, ready, 6);
++            // Drawn without until it is in.
++            if (!std::equal(ready, ready + 6, m_hexIn)) { std::copy(ready, ready + 6, m_hexIn); m_version++; }
++        }
 +        if (!Panel() || m_page == BPage::Question) return;
 +        const auto picture = [this](u16 item, const UI::Image *&icon) {
 +            if (item != 0 && icon == nullptr && m_pic.item && (icon = m_pic.item(item)) != nullptr) m_version++;
@@ -3472,6 +3747,28 @@ index 0000000..d1b8c9f
 +            c.from = Command(m_from);
 +            Hud::DrawCommands(canvas, labels, TheLook(), Command(m_snap.cursor), c);
 +        }
++        else if (m_page == BPage::Target)
++        {
++            Hud::TargetHex hex[6];
++            std::copy(m_hex, m_hex + 6, hex);
++            for (int i = 0; i < 6; i++) if (!m_hexIn[i]) hex[i].icon = 0;
++            // One button can mean several: all of them are lit.
++            int count = 0;
++            for (int i = 0; i < m_snap.aims; i++) count += m_snap.aim[i].button == m_snap.cursor;
++            if (count > 1) for (int i = 0; i < m_snap.aims; i++) hex[i].lit = m_snap.aim[i].button == m_snap.cursor;
++            c.from = m_from >= 0 ? AimAt((u8)m_from) : -1;
++            const std::string pick = TR("battle.target.pick", "Target", "Button hint beside A: use the move on this one. Max 10"), back = Hud::MoveTr().back;
++            if (m_snap.aims == 6) Hud::DrawTargets6(canvas, hex, TheLook(), AimAt(m_snap.cursor), c, pick, back);
++            else Hud::DrawTargets(canvas, hex, TheLook(), AimAt(m_snap.cursor), c, pick, back);
++        }
++        else if (m_page == BPage::Forget || m_page == BPage::ForgetAsk) Screens::DrawMoveLearn(canvas, Learn(), LearnClockNow(now));
++        else if (m_page == BPage::Ether)
++        {
++            Hud::MoveLabels labels = Hud::MoveTr();
++            labels.info.clear();
++            if (c.from > 3) c.from = -1;
++            Hud::DrawMoves(canvas, m_plates, m_snap.count, labels, TheLook(), m_snap.cursor < 4 ? m_snap.cursor : -1, c, -1.f, Hud::PowerButton());
++        }
 +        else if (m_page == BPage::Moves)
 +        {
 +            Hud::MoveLabels labels = Hud::MoveTr();
@@ -3489,6 +3786,7 @@ index 0000000..d1b8c9f
 +            }
 +            if (c.from > 3) c.from = -1;
 +            Hud::DrawMoves(canvas, m_plates, m_snap.count, labels, TheLook(), m_snap.cursor < 4 ? m_snap.cursor : -1, c, -1.f, power);
++            if (m_snap.shift) Hud::DrawShift(canvas, TR("battle.shift", "Shift", "Triple battle button: this Pokemon goes to the middle. Max 12"), TheLook(), m_snap.cursor == 7, c);
 +        }
 +    }
 +
@@ -3497,7 +3795,19 @@ index 0000000..d1b8c9f
 +        if (m_goneAt != 0) return -1;
 +        if (Panel()) return -1;
 +        if (m_page == BPage::Command) return Command(Hud::CommandAt(x, y, TheLook()));
++        if (m_page == BPage::Target)
++        {
++            const int i = m_snap.aims == 6 ? Hud::TargetAt6(x, y, TheLook()) : Hud::TargetAt(x, y, TheLook());
++            return i >= 0 && i < m_snap.aims && m_hex[i].present && m_snap.aim[i].button != 0xFF ? m_snap.aim[i].button : -1;
++        }
++        if (m_page == BPage::Forget || m_page == BPage::ForgetAsk)
++        {
++            const int row = Screens::MoveLearnHitTest(Learn(), x, y);
++            return m_page == BPage::Forget ? row : row == 0 ? m_snap.cursor : -1;
++        }
++        if (m_page == BPage::Ether) return Hud::MoveAt(x, y, m_snap.count, TheLook());
 +        if (m_page != BPage::Moves) return -1;
++        if (m_snap.shift && Hud::ShiftAt(x, y, TheLook())) return 7;
 +        if (m_snap.mega && Hud::PowerAt(x, y, TheLook())) return 4;
 +        const int move = Hud::MoveAt(x, y, m_snap.count, TheLook());
 +        return move;
@@ -3507,7 +3817,8 @@ index 0000000..d1b8c9f
 +    {
 +        char text[64];
 +        std::snprintf(text, sizeof(text), "%s cursor %u mode %u window %d", m_page == BPage::Command ? "command" : m_page == BPage::Moves ? "moves" : m_page == BPage::Party ? "party" : m_page == BPage::Choice ? "choice"
-+                      : m_page == BPage::Summary ? "summary" : m_page == BPage::Bag ? "bag" : m_page == BPage::Pick ? "pick" : m_page == BPage::Question ? "question" : "none",
++                      : m_page == BPage::Summary ? "summary" : m_page == BPage::Bag ? "bag" : m_page == BPage::Pick ? "pick" : m_page == BPage::Question ? "question" : m_page == BPage::Target ? "target" : m_page == BPage::Ether ? "ether"
++                      : m_page == BPage::Forget ? "forget" : m_page == BPage::ForgetAsk ? "forget?" : "none",
 +                      m_snap.cursor, m_snap.mode, m_window ? 1 : 0);
 +        return text;
 +    }
@@ -4769,7 +5080,7 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..c178a46
+index 0000000..bfe90f4
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
 @@ -0,0 +1,1564 @@
@@ -5762,7 +6073,7 @@ index 0000000..c178a46
 +        // Where they lead: written into the game's own list, right after it was found to be there.
 +        if (fresh && snap.ways != 0)
 +        {
-+            u8 want[28], have[28];
++            u8 want[4 * G::BattleSnap::MostPlaces], have[4 * G::BattleSnap::MostPlaces];
 +            const u32 n = (u32)G::Directions(snap, s_move, want);
 +            if (n != 0 && G::GameMemory(snap.ways, have, n) && std::memcmp(want, have, n) != 0 && Process::CheckAddress(snap.ways, MEMPERM_WRITE))
 +                std::memcpy((void *)snap.ways, want, n);
@@ -5894,7 +6205,7 @@ index 0000000..c178a46
 +        {
 +            Lock lock(s_lock);
 +            const Page page = s_fightSnap.page;
-+            if (ours) s_bars.Step(seen, now, page == Page::Command, page >= Page::Party && page != Page::Question, s_talk.LevelShown(), sign);
++            if (ours) s_bars.Step(seen, now, page == Page::Command, (page >= Page::Party && page != Page::Question) || page == Page::Forget || page == Page::ForgetAsk, s_talk.LevelShown(), sign);
 +            else s_bars.Leave();
 +            any = s_bars.Any();
 +        }
@@ -8637,7 +8948,7 @@ index eb4ce55..beb713c 100644
          return hit;
      }
 diff --git a/plugin/Sources/Screens/BattleHud.cpp b/plugin/Sources/Screens/BattleHud.cpp
-index a93cfd6..e354ec4 100644
+index a93cfd6..eef9fee 100644
 --- a/plugin/Sources/Screens/BattleHud.cpp
 +++ b/plugin/Sources/Screens/BattleHud.cpp
 @@ -31,6 +31,7 @@ namespace Hud
@@ -8657,7 +8968,51 @@ index a93cfd6..e354ec4 100644
          Chip(canvas, bx + hdx, 598.f, T::Button::B, labels.back, ha * (1.f - card), still);
          if (card > 0.f)
          {
-@@ -1405,7 +1406,7 @@ namespace Hud
+@@ -1173,18 +1174,41 @@ namespace Hud
+         else { first = second = "hpfill_red"; mix = 0.f; }
+     }
+ 
++    // Hex `i` of `n`: two rows, the last column at 1480.
++    static void HexPlace(int i, int n, float &x, float &y)
++    {
++        if (n == 4) { TargetHexAt(i, x, y); return; }
++        const int columns = n / 2;
++        x = 1480.f - 370.f * (columns - 1 - i % columns);
++        y = i < columns ? 690.f : 850.f;
++    }
++    static void TargetHexes(Canvas &canvas, const TargetHex *hex, int n, Look look, int cursor, const Clock &c, const std::string &pick, const std::string &back);
+     void DrawTargets(Canvas &canvas, const TargetHex hex[4], Look look, int cursor, const Clock &c, const std::string &pick,
+                      const std::string &back)
+     {
+         EdgeBegin(canvas, look);
+         if (HoneyOn(canvas, look)) { TargetsHoney(canvas, hex, cursor, c, pick, back); return; }
++        TargetHexes(canvas, hex, 4, look, cursor, c, pick, back);
++    }
++
++    static constexpr float SixScale = 0.8f;
++    static Rect TargetBox6Laid(void) { return Rect{ (s32)SX(715.f), (s32)SY(630.f), 400 - (s32)SX(715.f), 240 - (s32)SY(630.f) }; }
++    void DrawTargets6(Canvas &canvas, const TargetHex hex[6], Look look, int cursor, const Clock &c, const std::string &pick, const std::string &back)
++    {
++        if (canvas.Recording()) Record::Scale(canvas.RecordSlot(), SixScale, 400.f + 40.f / 3.f, 240.f);
++        EdgeBegin(canvas, look);
++        TargetHexes(canvas, hex, 6, look, cursor, c, pick, back);
++    }
++
++    static void TargetHexes(Canvas &canvas, const TargetHex *hex, int n, Look look, int cursor, const Clock &c, const std::string &pick, const std::string &back)
++    {
+         const bool slices = Slices::On(canvas) && look == Look::D;
+         const float appear = c.reduced ? K(c.shown, 0.f, 0.25f, OutCubic) : K(c.shown, 0.f, 0.4f, OutBackSoftFn);
+-        for (int i = 0; i < 4; i++)
++        for (int i = 0; i < n; i++)
+         {
+             if (!hex[i].present) continue;
+             float x, y;
+-            TargetHexAt(i, x, y);
++            HexPlace(i, n, x, y);
+             const float sel = hex[i].lit ? 1.f : SelWeight(c, i, cursor);
+             // Unselectable (an ally the move can't aim at): opacity .55 (§1 "unselected allies").
+             float alpha = Clamp01(appear * 3.f) * (hex[i].selectable ? 1.f : 0.55f);
+@@ -1405,7 +1429,7 @@ namespace Hud
              Tray(canvas, p, look, true, -1, railOn, dx, 0.f, a, marks);
              NameLevel(canvas, p, 1492.f + dx, 1450.f + 470.f - 124.f + dx, 52.f, 470.f - 142.f - 0.6f * 64.f, a);
              const float white = StatusRing(canvas, p, 1552.f + dx, 116.f, 324.f, 28.f, 7.f, a, marks);
@@ -8666,7 +9021,7 @@ index a93cfd6..e354ec4 100644
          }
          if (rail != nullptr && railCount > 0)
              Rail(canvas, look, true, 1680.f, 178.f, rail, railCount, alpha, m);
-@@ -1433,7 +1434,7 @@ namespace Hud
+@@ -1433,7 +1457,7 @@ namespace Hud
              Tray(canvas, p, look, false, -1, false, dx, 0.f, a, marks);
              NameLevel(canvas, p, 28.f + dx, 360.f + dx, 896.f, 520.f - 202.f, a);
              const float white = StatusRing(canvas, p, 30.f + dx, 958.f, 340.f, 30.f, 7.f, a, marks);
@@ -8675,7 +9030,7 @@ index a93cfd6..e354ec4 100644
              // The EXP bar first and the HP numbers over it (they were drawn first and the
              // bar over their lower part), each number's line held between the gauge (988 + its 2 px
              // ring) and the bar's ring (1028 - 1.5): the 9 px line (+ 2 px slack) centred on 1014 ran
-@@ -1570,10 +1571,31 @@ namespace Hud
+@@ -1570,10 +1594,65 @@ namespace Hud
          const bool numbers = !foe && Slices::On(canvas) && look == Look::D;
          const float gw = numbers ? g.w - 206.f : g.w - g.h * 1.4f - 56.f;
          const float white = StatusRing(canvas, p, gx, g.y + 18.f, gw, 28.f, 7.f, alpha, marks);
@@ -8684,6 +9039,40 @@ index a93cfd6..e354ec4 100644
          if (numbers) EdgeNumbers(canvas, p, g.x + g.w - 30.f, g.y + 13.f, alpha);
      }
  
++    Rect TargetBox6(Look look) { return EdgeBox(TargetBox6Laid(), look); }
++    int TargetAt6(s32 px, s32 py, Look look)
++    {
++        // Out of the smaller picture first.
++        const float ox = 400.f + 40.f / 3.f;
++        const s32 x = EdgeTap((s32)std::lround(ox + (px - ox) / SixScale), look), y = (s32)std::lround(240.f + (py - 240.f) / SixScale);
++        for (int i = 0; i < 6; i++)
++        {
++            float hx, hy;
++            HexPlace(i, 6, hx, hy);
++            if (x >= SX(hx) && x < SX(hx + 370.f) && y >= SY(hy) && y < SY(hy + 128.f)) return i;
++        }
++        return -1;
++    }
++
++    static constexpr float ShiftX = 1500.f, ShiftY = 440.f, ShiftK = 0.8f;
++    Rect ShiftBox(Look look) { return EdgeBox(Rect{ (s32)SX(ShiftX - 10.f), (s32)SY(ShiftY - 14.f), 400 - (s32)SX(ShiftX - 10.f), (s32)SY(150.f) }, look); }
++    bool ShiftAt(s32 px, s32 py, Look look)
++    {
++        const s32 x = EdgeTap(px, look);
++        return x >= SX(ShiftX + 38.f) && x < SX(ShiftX + 342.f) && py >= SY(ShiftY + 13.f) && py < SY(ShiftY + 115.f);
++    }
++    void DrawShift(Canvas &canvas, const std::string &text, Look look, bool selected, const Clock &c)
++    {
++        EdgeBegin(canvas, look);
++        const float in = c.reduced ? K(c.shown, 0.f, 0.2f, OutCubic) : K(c.shown, 0.1f, 0.3f, OutCubic), x = ShiftX + (c.reduced ? 0.f : (1.f - in) * 120.f);
++        if (Slices::On(canvas)) Slices::Draw(canvas, selected ? "target_ally_380x128_sel" : "target_ally_380x128", x, ShiftY, in, ShiftK);
++        else SD::HexPlate(canvas, Rect{ (s32)SX(x + 38.f), (s32)SY(ShiftY + 13.f), (s32)SX(304.f), (s32)SY(102.f) }, Rgb(0x2E, 0x6B, 0xFF), selected);
++        float size = 38.f;
++        while (size > 20.f && TextW(text, size, Cut::Italic) > 230.f) size -= 1.f;
++        const float w = std::min(230.f, TextW(text, size, Cut::Italic));
++        Text(canvas, text, x + 190.f - w / 2.f, ShiftY + 64.f, size, White, Rgb(0x0A, 0x2A, 0x75), in, w, Align::Left, Cut::Italic);
++    }
++
 +    static constexpr float SignW = 470.f, SignFoeW = 450.f, SignH = 60.f;
 +    Rect SignBox(bool foe, float y, Look look)
 +    {
@@ -8708,7 +9097,7 @@ index a93cfd6..e354ec4 100644
      // Edge's boxes and taps on the stretched grid (EdgeBox, EdgeTap).
      Rect FlagBox(const Flag &f, Look look) { return EdgeBox(FlagBoxLaid(f, look), look); }
      Rect SwitchPlatesBox(Look look) { return EdgeBox(SwitchPlatesBoxLaid(look), look); }
-@@ -2459,7 +2481,7 @@ namespace Hud
+@@ -2459,7 +2538,7 @@ namespace Hud
          // Gauge: left L, top 52, 24 tall, to 40 px (foe) or 168 px (player: the HP numbers) short of the end.
          const float gaugeW = W - L - (g.foe ? 40.f : 168.f);
          const float white = StatusRing(canvas, p, x + L, y + 52.f, gaugeW, 24.f, 8.f, alpha, marks);
@@ -11425,6 +11814,189 @@ z5{3|qI3O}i>j|gVG5N7pM6FM5geG?k;$yQO1<A~^$!{!sMC^<yLv0^X&YQ^o%RFPh
 z{(VXQk))$^#`Ijy<Gz%d8CXJ*Faz;BMa2_OSC*;ClqV?fIk<E-MFAJFJP~3WocXmc
 z=#VTHxwj(PzJ=>X?Zj1`NYVQ5>)gW`{eUC-a!GNmXRxQ1Z0SZc>P)2<|J}1D&yU^z
 e-{N!diNa*Gn0f8^{e7|_fSQWd^GYSFsQ&}siUd;t
+
+literal 0
+HcmV?d00001
+
+diff --git a/plugin/art/ui/region-sapphire/r_bl_confirm.png b/plugin/art/ui/region-sapphire/r_bl_confirm.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f2dd89062934ef92608455675121e7ff3fe87bb
+GIT binary patch
+literal 9266
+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
 
 literal 0
 HcmV?d00001
@@ -44940,6 +45512,430 @@ zrVDr)nBnLE{{p{Y=$0MYXg*Ms{1>IYE+dV(SDwZg^TPhyCH@-x_Q#_CMgAH@I6V1s
 z>G)S@gCO5Nw~vw60Q$;AVeqG&`jd*)4}yQq{_O$bY_4KDK&SF>Y6HUcT!zZZ><9V(
 z%|URo8f5DoixibMoHeUG`^dqnZX0WG(piSWRYT{iU`v(3s_uLv{0csWgly{l@^?D_
 rW;WyB$1UFZPm=$jr^hVTr72A6kWHmkBk7SU%681#|Hw11GZ}vZwha(I
+
+literal 0
+HcmV?d00001
+
+diff --git a/plugin/art/ui/region-x/r_bl_confirm.png b/plugin/art/ui/region-x/r_bl_confirm.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..275326d06fe6a38b52f8c101ccf85f0572676bdd
+GIT binary patch
+literal 21564
+zcmXV%Wmr_*_pniE5T&I%24SS68M-?}YCv*m1O|{!>8_zcU?>5l8!16@Xas4Lp*x0t
+z=lT8LJ)h=W*FNX$z1CjqUU8zeHI<&@Q{!V`U_4h*me<9=c&d(p@q`!`8+|1@7v+tC
+zq5n)pUPk}Z;z6fI70-w#{bhCKZor}6dlG=IRs&i0ukN~PLgptSN>rG~-4^_KFS}(P
+z6tjlvX!{dbNkWJjajOcHL*$}$vE2e`W7FO$^D9?%2lJ0IJ`-=+o=DmF70wx3ggWO;
+zIqLNDdOtf{*miZ;iCAg>`rof@o|zued6ip#b-4TOeSqVv@hUU7lh)DQ+7$rt$VD7L
+z+5i6szo6{{HSuEsgZ}};gCs^F+v;7lci^#<ez!U74<q~kh5@GA>0Lq4@u3vzYb<f;
+zJi}v%mdvEquc_GR{|$15?B5SmJk~1e|2OuZSTNs&lGL&O-*k4b)u^4#dJ=XfHOv1S
+zCcFYPM!rb%J3;9njSR#8KMi*pTvy^dG!=C7{*mON|EdEE!R;+eh#@V{*!C!iAsq&z
+z5E_jWCH~t9qp2TVjx^XzSs^64vbTL-L{{A>$S8=wp1d}~zym@24zKsENfwsG!Jqs&
+zzj|69=?oJ+#y*Zvo&?=5J~q)>_}-r|p!C&kcU<o`%6b(C2?~{~((d^scKvg>0nDGa
+zrfuEW4IntgcP4U$Ej|FyW599WI5*04ys@_)XY%9J-{ni?XMm?~Utob<L-Rh!II#;-
+zv^J$JQ=k5X?4tCBU5_5W1a02JSk!CZss-)+c$l&GNZn8Qokg}B6c{y56z6x3)o7lr
+zlx`*>)0GTwYb7QC!7jfShM3Lx{D?xnldtb2(7~w}#@+0^y5L@b7yX)wTlfgaZEbyh
+zbQHw6p=XyvH<^>itB?veznj_FdAxqSmb~lnYm~^d#CVcEDf~m{9e$+>2cO4CzU?p9
+z@J(R^6S=EngeOtH<Zl8u;|M|0%1UbK3|doX%HA@SQ!$LfM(iir#vy6cjbM>McUs|8
+zx<oGu%RUd{C4H2--T1YgKM4vd_8mLq2JsLkh2BDH`3&mYXhdhE)q(AwyZ&MRYFCCn
+zP7RK_8JF?|Dvt(l5{zmx=&f)Qui`SB{=QuJQPyW|I6?Pj@q1g5y^Lt?M(XEWy7<|+
+zCAgJLs(^{zPSWnthDiiWMIWR6t5qfWiD>b2rZayrqV1Uq-P?3qEylsFJL_IDwTy>B
+z^Scwhn}agYBYg*i^C_;Gs=QZ$0me-H1{<85>;AMbheA5e<6+?TsWCCISt3B8T$YX~
+zbDb{I(wa#>%oKJ;VSM4ZE9Pg){=2AYJ@}SN_@+)tf(G<+D$~;|gb?RVBI2_OvIOC=
+zYhRcY;9%}3bV_zrl!`n3vTkNkE8wA1yM5-nRyBE*)e!%|Zx<Wbw#*Ea>mlDQl9sfy
+z0584k8hQfo{YN1CuVd}eGEbuT&1XC3&R2MyG@S)?O86y7yncc&KtGwk4@!s|ZNQIP
+zi{KJmL<<~ZSR-etWmLF&f<`x=8Kl57|2^w_=AkLzn>6EPo%#MO=ZCeYDESHF5c&_H
+zw*9dlXANbf7}L%<^Dl7IuW-Sqw=DW!@@{*s7R*settTpUmzTVL4HG=s1O=AT;P!?2
+zj6w`eXx-F?0E@(EG~y+@@ZV^Jr<VLQ{)$zQH<?8Yn_AErW#C<di`2!nltcipH#r@k
+z`a>R!(=W2LvDb4os;H3Tw7j6-s)mrXvm05rHz|S{(5_dBmauG+n@YJIP2q<Kt00|r
+zuhxp$v)h=h%*~JGg^fg*I|Fn^D^}I9h_Td*&zFVzzxagjkh|gbO#bdPpYvk`OJ^j<
+zpsbV{8K6Hy-1nypW{QdLOYM4&)wvm1I)0O>Oy;??I*z`~{qdthGbZ5_T;p*A-lI(P
+z6WR4zM?C+6udu_Jpv~tOY_`$8NcBs16Y41!lQzfX2W|H7__qyqqWF5?E-$EZaz%$1
+zv%FEiOaR=?=Ttqi&mh#}Ho9Q|-CA+X-A>ch&4``nBsVg<VT;#OHmYI1k}Ube_jU-_
+zEL1`q93e)`bzuqbfPC~IOA`NbI{riZ{&J;99A;e`g{x{`-k#^Uw3b@mHlo`u$g)L|
+zVYk*q>Qs`oe;n;}JVf_2z3vc@&HJ25t=e;l<k+yE>m|E#k^LLR;5IS8_c3O30+PH6
+zn6^)KhR2J?fWi&Tx%g!@0{Tl#`tjCJJ+@KeQq3d8TmvK2Y$olK?;n}{W(M0`XXpOC
+z?2HY{{aNMtx~dxgqTMS0Yu+qS<BV<IQ|rx;-V~u8e%;JLT)S3wnst_!<@^F0b0PKb
+z1DV3DZT6pvT}Rt_<<$jK-bL%M@L><sEq8e331#IF|LmNilHUD7@j7ZW<W$wmzN^vm
+z^{>E}#NC_uS=HVHW2*Vv4*DZIKOX!h)iN#7Hv92R%FEJT>b`k3U<f36MNtNL{yU#2
+z%lta|&G1=gR_>rrJ;m!ksJZW5)5Q`GEk{+3Ba$<sJmxG#ck}PLPi`{E*M8kx{P}S`
+z|Kp7%4KwdzTNz%sJ+6_%0fkY_5HOFq9mfdmKytP;EZJ5EOyb}IBd*k6HelybTOAp+
+zG5~A)_MH3g!Lm<BTMv7~|0mR=z=uK2#M2<RFzzRbjxe*A>>4d>BwW_^IovAw0ZjVB
+zc<;)ZKDdOk(zIpD$A=<b38em-Lfrozs$FJL8~w6r69p)Wjhp#)2M_W;Lq1d^?(BW$
+zRG;PQlo=T6hKFSZQb-;Aj?{j`*YVEj`{(Qmo6cGxe6D%}=N_cLSCu0#MB0#<4ZH0@
+z@7U+hL)qhYGj@Hep;R$@GMfauTF=h&H<;7Av^w}kiw2CIfxiJp>&zNa?j=KvdUZ2P
+zu%yhQpT`yQ^R~hiGlHkT4&|@kOoEN2))?e69{v>EPU`v0AS4*o<Q!nYk1}6=-ob)U
+zvEIL?3PN*tC~=z-T%x8h)BU@KCgxMei@AqVT*Vno{;k;L)=_|Sz*&t{JHO?lgkuk<
+z{QYE|B8CXj$9_{l%Ga__>g@Fq$hIKxt|QmadIu4-r8SglRz!@UyS`RMT>iKJo0PsE
+zUmO+j$Z#j$szmmhNBfc!ssy`0RN*KTK{Y=QX=s}fFt6E^!YVlXJfRc5gNBJUrC<@X
+z-7Fr}{pdfIv`l=dCUu_ZVpf|3cOTnktW%UPSNH9CD_icvq%ip-S^ljtH<MA@U^H%~
+zkH@sJ4Xoi3?T&J0zv8~T-28zE!UrKO)F*q>zjd9Nqc$<`psID44Ha$c-Y8h$_G9by
+zQP6`x5Q#hC`|`KNoYKL3g63Mk3inff4I`B@P(9UoZvET#r52!1ADfLo|D1BZq>ACj
+zW*VXSxmx{5=084|$*chY-|u1iUTjA`<UH;wX-%3F8d+}1=stZhMAB%jQl;-0+ddm_
+z(XP@X(Or>NsM`LzZpK?G%62bvx+uHjb-mE)=xOz)ozBJhAenSfRU&ueW&MxSL#J4u
+zH}&U754~4%Grssur9$CkUn(gw@91mGRFOKi*3qJsq?&-Y1R%J8i}_YSR~9kz=h$7%
+zoj8-I^881?S9el3TS2Eg3?RD0`}iMcW-~Gj0xv*+?%+Q@ws+sI-hMuM@k}7P9=rAT
+zv*5RoqjZD%`7fsXy@|A?Ge8^p%um{Lxt&^-{d5j6{yhm2|8dm}5f8Y+rT;MTs~%*P
+zU(ZB=pK|8IwN{7csm)Qq>jcc_2XVJcbaiC>Y8uuR<hd|``;Drd{R#3s!#m~|f@jMb
+z@5B;^6V6pCpfvf=frD`eNHHe!`{hlORkl30>3RMWL{^$B`f(feY6Z6hk0>Ien`z1;
+zN@y1Ah<-LzwRHbPEG748n1*rDl|+%glyOpus78hg6n1GdYTEyDQ~T}!t3XY+^cRC(
+zz_*@fE=FQ?(9JL|Ha#3Q{-?_J`sqdw)zL1Y1`cxWZf${6^|>V(Dh@C&NFxuV9#R1|
+z&Na}ev1mg%A3~05+t6>YE^fV3e>IrL$vgp&eL1omH(B0*UH$P#`9j)`gB3YAN217|
+z^_5ajK8H<~ytjSi@7H!dudR9mVUs5o$*4F`s+xA6U^w5;U0}drWY8v&(Jq5`QDdm5
+z*?>3Fg>35y*Ty?3IZCY}$JA#=vUN8s*`Yj>;KjVzCdTDPMQ?z_YcxKhr)TYYf4skA
+zHSpfyGm1fdkCEQcKTS;FiXYy7C)L-ulDfU<6v>U%E7;W~hu#VZ+w6~gPuS_gQBwkf
+zRmr{f8lE}cf>>ozdmM*E#*6D1t7QO?Yf-rG-r1aFHs64zeA1p7ohnzC3GL>qLY59k
+zjo**oc!_UDb*me#dE9DprHm^6_(c~=Qrv!i{R5TLJT!%PfnEqjt{G5hi3lfELtmc5
+zUllo-ov@v2w9$VBdrC~BJ;F-5>P^{8-neeQ2ju%^{!>5qF>a0LO%U55QvXq0N>l#=
+zzDu79cgwKqDK-4vJO_$tw^cXzHPtpQREC4r6E8?j;dqM)D%bs-8%3*J$2|VGDDkgL
+zr*6UF6!LMyb(u+RRTvM`n3xvNYWToD=%R8M=<7W`CiX*fKjhJ{(1n$3aKI*uwY@>A
+ze!M7c()j9lsN2Elmj6VwursKz!ai0sgIlASmO%JQJ)=@p?(1EVcb+blu~U-kS_dQ7
+z0vt?oDH{sML7BcDY2fg8M+Uu6IWR1`RQBFElX8#bzF)dxYnRr**L29L<5iHhIh}1x
+zw*Gr+Z9fzrQ`jwOnW+dxtCpv8s$C$DMF7g$EdR#&X+bokI1@DIxre}5>u4Vu2)stC
+zcyo};BHz+jym6|$y(5mIJTDG;f+GKPqrFrjBG7jxg1K>;d)cP;_@!U?gj*T_^mD7{
+z%bO2`s@x!0U};k*;<sZ|r|#@6moWYpOHUYZNY{7d0N2jjIvOv1a$#?gQ{gxz-ZX-{
+z8hWQva%f8$w+%cPcar(J!iO@w5ivRz4dq>aP0LW1>5<IFq_LMHgkLh8ImAX)dXNH7
+zfV5F{svS(NbQ>mV|HJUFTl27eoc$)tYZwVo^xl!r0G)Bz{uqnF;85rs5pZU<BNwCa
+zASLdE)5tOsi!TcrIe2CP>E;`2G-^;}YLK}$%lr!_6d`DIjQ+tHzo1rR4O2|LnP0sX
+zz8j@nr~cYW<DE@RHcAt7CnIN!!=|BTx%mAM@L)<<w7GMC%14X62bqo8d~^wYTq<in
+zM_nNW;4kS(M7@n7xT&zZg&Wndb{3V}O>Zv7<H94h!q)uI$1=#aS^-cwpt#plkZ!la
+zJ$-qc)wJz5!7VDRZDPasn<RwH2HDYUXH2|!vp8kzP7L^jcu6-RUlS!dlKSFEQhC~k
+z{XG-<?Y|FnC9MF9N(EeKu^4+Gx<n+g+1u3Ymsg%J`nsy0Lhe}RenZTocB&PrW>G-h
+z`3M=)q)hNYQ^VX8V{S^Q4r`m5Uth_l<v^U~6xOB>e_2jHGDS>%`8{5RSpLp*Dbv1c
+z<06ga&^+u(anAF)!bSL>$*f>&YNL&x1xFSiu-J+C44)TRZt}#*0D7`?Q~zz%{>bkr
+zmt6CR4Rq_7<XkprCs`D<;XI0SbPN^wXP;O9r+-t3l})L6dP(aEo>=iS0}tkbB1ZvX
+zU~4A(Z?d)z6|q0A5)g()Psj-dWTV<=%0@rLY^$f>j|0K1jQxsY<m2L;J5c(68%?b3
+zf<MSv^i`nv5@nr)c%XU4c1b~sIK^4NxGSR`E2?U3lO1^#71`ItT35QR((@7SiyCT7
+zYIc!X6fZl4uY{J67dV?yhf{azU1>KtX>A`y?UOp~{S|9Gopj5a)y4%@^=}hA>-OX`
+z-S<<5xrz~2wcX<_e%up&1%j%7P=S~qpDZhdQ|7rjGBBZS)SZDz^YwVkpKoQ|q+ges
+zSEyh&i|Pz}8!A}&drSD$cq^*eZl_|EBOCIaY+#zFC2KsO6drcpA8ln%e(e3vR!6_R
+z{J9~ZlEk}yy#xYTd1mTz22f_hnL@2!uzzFfc@=Q-q4IeJ`)g*=^jNoY(=LZoV;Ey2
+z)7hUD2biv<$+6GRugnQkqgIzga?y*g+=XN9nGGjjy=uJ@bXdvz_gc@p0x5<?e?Q(*
+zGS1SK2)XR|q!hIc<Y^c%6#|vr?ABJ<Q=-&6w!##P)A}>hp8guS`>s>SyQ|9)F007S
+zfk=}T4uAg!XZ#Zj7vQ&uO`0f;c>@@n<3DQjJ|d`~yq&Cmgs3`hQ3w=yMxn`MY6Jv3
+zsF3!Exf#o;zsAyqB^FF_wJVLVm76fK{apQ-3ODp8`CL=<`LJ;tIOggpljl|s(s|wl
+zyDWg~ly$9%#^{}QnaJ2*n}n+f^~oUU;&g<Iu6Vw(6M)P_GE?%i#y0h;>~yt8_GQo>
+zDdJ9X6_cJXjV%mX!LH1sSK@h*(Ke~G)25bqWs;GKhDVb{;-*P4>H^GQ%3qu@XsH{_
+zH{tR$+T25ys^-D#0$v9!K~B?D?2Oh~{mfDSs-2dIioA!U^BFES8b&yO5Z1{bsqKe+
+zj*~HZSwNNrp!C-)7R%we>9W4Yd@b#xOx>%q6u&=Z0EPL|9_Rb$y;e8Mj_=`^?6@+4
+z!nT?h7nzGt@Oy~siSQ9|K`m7&nV32!sD})wTc`elB~|Xd>&{*L@=OG#|2`#)=|;uh
+zwC%j%-m>3p2C?Pu&6sXgByki&5j&=kX|OwZ+E^uHhXNz+>GZ+2U2LA)6&>GEk^r#;
+z>{?y@Cz7^KT~ln+ws}$XBhv!>pA_5XAuHnw2Z)j`-aWaL%NljK%>7gbyQa&Kw5<~;
+zpNctY8@mFzlaTKa_@tdF_ijUh6i!t*`fp9I$_Po4)(M#d``+o3eq_OQ_fkUrU8fD#
+zqaAV{YoHzTEI{K+7Y*G%+q1pJeFB=5TT2D7-kN~t9onp%nE<S`=PnDlQMqr1jx#;;
+z9{=?J<YM#gs2$G4nM{V#JLhnd-$|GCbKrs0_>lxU7iN;YKm3C@!nSW!Y+2_Q6kw(}
+zBNLTLIIaeDCDPv56$fyELwZmXNHx+V$QbGc7=yUNEVv$1##?Mc*@1;CK%7UF_lT>m
+zlOdI$@%^YbPcX;;B1c|-$Q0zYp^%q<E4%=2lv@8HEfNn@2|up?Jn*oQYNho*oUP*d
+zkZ0m=dn}rThw0(~3x5N@X?+5Amp}#7@7pp4>xVE0MDJ_wv|q77z5X@=UDmgwg!jSz
+z>v_Q*>(f?ubs|GRp6}Nl#LKxx*9hCLrIi!Wh-Qg8@HQ_vXU+ju)z0sGy&ZsWWc)?Q
+zIyPH<6yvtnhIFeJ8E$2W2E2h?U9rtN2d)jvn7?O+)gm?Z*OQ#y-#f+m)D+H-v#%DY
+zu7WL`;(5u5u0&5Nq7++2b|j3Swws1)+ax^b=>w+(N>N2ey`Gsh8m~jY-2)x6qHxoF
+zcrp3YYcym{^yY2Fv(@P=RDsmp^_!`ZFNQxvA5QTb^d~JFcmp^d7q)?X0$x0&eQF7c
+z3z=2j<OANRHol+8aE5@(%+w}~Y9>1<lcxo8_39~LWA<&>{*?YBU@@%LFei|;*=^eQ
+z7RJDec~itv0bb1ZIcnDF?ji%>%<$uZV71y|deUBi`fhY0SDrN-01yovZ9{DpY#Nyy
+zet3~pTJ1HebH*#x_F{@kIN;e>BDXUHxRQcmeJXL2$Xg=dA}ZC5wI;x!J6K4GB0T$d
+z3H6uAZ9aAoQ`c+Ep%AJjyHjk(BT5hSe<6=%&@_S>Yy5FHmO;1IYxUp$!|#l<XA7_K
+zUdrg$K1{b!7DN_etN@10)gtY`#zk`yZY>*U07j!Xi;7qn1>PBNY~((JkyKbycYe+P
+zQc<+q8D|80bTds@fd4^R^IjU?b^bkG=6N6BO)29_pjsL4e^caL0p0}<ri?c|-C6xr
+z-$nsqp#7<OFr_O)iY#C{NVYfn83YmmFr|oAs$60kg?{IAfr}(WW$){%L(_7KM?cDO
+zF&h33=e1Epbs!1Q%cXiPQ_e5^NL8m6ia6P$oM(d+UB$$YrnEzhpUh>@<&je3g>-3{
+zL1EZV`PJ;CHn-*VN+O^oRc4WA{$}(1Xrb!<EqHc~pc<85-xhkk%r<}P(`(JTLQ|OH
+zp8ll%uh1Awb~vSF+tSEc(9*$L4yj|dRTrPYx#yyV=xDX*F_J%e-=?lvbfvIw2fkdM
+zZM{ZJP$4&YI|Zf~%zg5TBJ3fy_%$}V@)LZJUETJE3Oj#~&$(G^sbY=lp@@G%!sfCN
+zQ<+9JE4+SSkFby6aQ^t;i8){zUPWe2i^n-I&#g}w0T4Jq8VV%xI86Nu*K!cs`fuF?
+zvgu~WqIQvR85HYcPCo|6T?JF!(?3Wx3z@V~9`2&5n{%`&Z{G&STXS9?!%2-6jaxFQ
+zKzQ9JoYwYy<{ttsQKOpPL#-hNkvYcf>uOekK(iKijyM&-Q&Z6blh?bm2}5ti@N<Hw
+zXh`(v2h9mVHlQY3(G7tbZ$+odbY5(>ALAn3;==3ApZT8Oi;{10U2Xx@nFO}dm|qod
+z1{ylRN~=AIuu_-2_MJVby%JEY8@vvRPG-G-@qYmU=~STQUuwzM?pCb{(KcXl(PV;P
+zUHshZXX+Snb0?5*Q&i1{Rs66<IyaN0E{_2YKx4ejKvwpZY5!<ThuCH*RxT|z=Rqj0
+z!a$LmNK{}l-=t>`Pn@F8oKB*UMzS~bfJELK@I(c?DIoC5&NHNGdz1fLH4AU<)&1_Z
+zWpP!F^Ges6etTN#BQzDH^=ZXx;-0FykG1Y;DtGhw-cLwu`pa#3rE7)sf09*5msaxp
+z>*ua>Y-@T$cF_yp^V)^9^BdIyProXUpSx>N-3J<6g!%k<+HCx<S%sL%;e1Hp9N4Ia
+zHy^anxKuKy8-gl%PP9GV<KS37h%|73nVDr%V3<j68cUg_Zc~>AyyJW8q^sxUDU{9^
+zHup|!b4p5I&7S{2CS6#{e`UUrDS9YX=>l}d$9cU2)YyshyLO0+$FZ)xs$o(KKz!<`
+z>V80x;9_cE!c<^!2F^TF!P{Uc%=Ux-*%`dBvEd{;i~GdKd|oj*^okH*qiQwR_S6BU
+zzuu-6;CD`ewT$il@@d?Zj+Dy{3Rx}nV*T6CTd2kttAx2gFT6#<y*a!*Iv<52muHnj
+z67@v7Y8g#tHrmV}_$dpMg*$yK1SV3ypW*?0`?v3{3+`OlCxR#6^7CJQonsbL@BCyO
+z<n=P-V>x!dFvN(a?)mKB!`xa?`b+S330aI599MT(aCvv>GncSw`*|<&SW~a`xe@h7
+zr2ZQ?`4<zr`ol0Q#g3rBJSBZ=$Wq-G;v-uD3jf1D?&f>WUIWXU5#sw80WujIzclZT
+zm-BXb!PPuub2}-Ms-Gu0<W|Jhmf4ysyhcRl=3P5kYGM(i1MMwOE(Bv38`bsZ7X7|c
+zF2nurI9$Kd2+K;H&Q4E%evt?^7EOs|1HQJ-ih3z^BVTm&^GJhBgB`nj<;a%N)(d5g
+zc3Adv=yYg#(6NA8?Y@fT+RhGd8*R5dX=Aj!E2-$`&tVC}nd=IX@)-YSF%EM7u<vL#
+zj9dI2(%dE?E*u`@0HknFXG(?$%-1tJD6U(}^HQD^Sd=YL=U!77wYdeQ#wk)MWtC1<
+z`B(Gf5Bg^H+EkN8MSL??X%qT)bT4R>8tr3#16o*5EnCxbKa%6YeTOEp!r)=iCz?-p
+zp(3=|*uXA1$}$pm6~4~jcjS}%(<9NG5-nkUD|Jw3A>to#|J1@e_C&T~Rs?b)DIH(~
+z_chFmTFXW;WuHT;tjY*IVf&#E0{UGy2EsN1z&18DW6750p~xeAD+lJ6y>0`(k&H~d
+zz~SWmDK40Z!&v84eAr^*KT!b}W{_NrHg_*Nw0K%T0D(2ZPA)^ZcR(SUR9)f>@T}U8
+zJ#joh^o}=%PW5D~`?0DyJ1ZNY8m3Pw(g@X~2Lo16qZ-~rHEU8~{oP(K>3-=x2E;pm
+z)U!9UH5YncQf1enTnZgXw`eCW9i=b8YYgs}yfi+PO*h)`NN4)@XR?l?h_g;Gd{>@f
+z=)hBOm<~7r9d+x?A;=t#GpXkm-`o!zP}XLh%c>pyy>eG{H9-Y~9qLvh<nVPzW|~)4
+zkb5tpq_frqpaa!sJ}uQYT(2gbwW-@9RARc6(s`YmRSw<P(;SLQ1r4YKjO!Vtz&VXY
+z#TO_KJHDX(4|kd)V8yq*X%wADDR?h_-$@dHBD?Jss=2s)AG=QbtUirAOP%B-edSbH
+zoQ~c-HnGLQ(c+Gii8F~q<xGA*|HX5Zso#qATsQ#oMYRIlcJM7`Kg~-2-P>XBX2HQ5
+zykZ?gD3&iXsjTEA)yqkgtgCf4c+uius(9mwQN8sZxefve>`7!-c%;_$Sw5^Zj*D+(
+zjJM!CVT7d#*<=nc{Z_j@;t|j+6K_Mh!_{1v7qZT88ELsB@n%!N!`RP-8OFihc}J}6
+zQ1?>S!}CRly}E%iYZ(1NmqIdpIP>K1_lp;jwOtFpVyY>>aAJwq(f7W3tHSC;*~p}z
+z!%kkOKE|`0#|vMpr?TWSDit#P@CHR2j)+TmgGc=#vO}&bg4^EX*34bP;1AMU&?1GU
+zHL6^f^!M{0nr|BgtTywMe!7s1)yAEPOXV*BKz%K=(SlFb?5d#y&%eJF-#iou?r4|N
+zfLp|MwY$i*|7G9dZPg6tmSgv0P7l#+tQ;*mYE_1!sTl)zT!m*O|70j78;8a9i|Qme
+z<_gl9E#z>{w`8{@aVNby+B%@1ar=?hm~=mwThE4_f?8;jm_K%<Ip_z~C~X3@$mr!(
+zX<-iW!?NfL+kr3q?PTR-{u_d>?g*LEMj{zUCN2NU(PJtHn8+YpHsS1FgN}$kyXDx;
+zy#8x3x*<Bh1bGIM(ia7iW^_+Ug&kf2eiNJH$7<pOnM*3;o?0v}w9WwG>>!b3hL_&s
+z^>1YE_#Myr<40Ed#0O}+!*%f$_dYc)#AmM6%U~U)^AYEgFQfhXsG)C&=r{jXA$%OY
+zpUZu}3oH&%cgf+=3Soc;c8Acj#9|8OP+i|enuDq{&InY4;el;HTR$@UZYl8Y`sXvn
+zyvIau;282W7-w^vM_V9nlGoT(YL6A=lpz!1oo!PG++=D;QzZUKD_KzFsBStn3B-Jz
+zoh(2cQFivJh;QFs$|;tU)}l>3PX~e*V((ao4qG2KYeY6YXnY%90vG%+8;yb&-u7|#
+z5r1x^Fvi(vc=x4GatA0mUW=iAoA&564%xd^@U|~;9WO-rE%BK?b~YWFdZOk+21rYR
+z#NHAT&zhS5rcGh`MMk|(&+np_57zY=i>p7}Ju8tsYzwGO<LRm)2n@4h%L6rg($8Tr
+z+cbpo`HH`gCPtaMOU@iRWaVBR=XyX)%}@>Fuv)DY>~EPiy4l+AW}N^u33u0nRP5d>
+zYx;88w$}|N3vZ;qtep*8a2849veyjOL5`4?k1lgKbQ^sbyH<2TOBbQ1P9HgZG8cNW
+zLaI9Dz$UM(J~VJWv}mGT_KM$%5l?D$KvSR;ViB$z9_aIy*bENnvb7hqQq}I8amhr+
+z*ZXnLOY-B<u$hxff}2m8XnHePfL3G)N`A5w$+GEdoG!-5$*glzl7h1<myplC(%ZSu
+z%+&2yT_<zSniH61C8vwq=pA{gY&gjmtz#u>Mrs9sVdKRHF#8v20Mx6UxL9@=6$5xH
+z1xqJ8J7Kf-XzW>#Q_4ph4oc}6e>-25VBkaG!^8bXo1as{x29c3cQ11?ASFMACYx+V
+zGzM*@AXdb|g5Op7p1~YP0_r%}>DRq@3*_C=ADW0Cv3RyYm5?@A;&J|oe^sBqOm!i_
+zuvm1>SZDhp{j^H~x*~`V!db7c;?wP+Jh99LB*7hs8D0&+EES8PT31sBe4VB^ZMRnf
+zOhx5a45|Y+AtYJ@aXOzsb98R1UAI*2Mg?9~idSdhuEf$9tt~d@y>G>vahBmBFP6h(
+zikY7671IaWDmqI#j7%68^JjU_t9Vt+2RTWO^yi)wf`@=?9f*;&%$b={UDju9E2(AH
+zXv_A}UXUsl{9A;dqE5Xgx~&B^v4psJRbA)almc!;s^9g!qp7ha(eKOiFk<-ceyc2C
+zibq$3tQP<|-m-LTw3T$q#)_>>oKG}cgiv!Tko`tP`a**@eY}}@iQ!8@oR4>S*%@N$
+zQ+Nbmo2uHT983}_NP9%v;Df!_{j$SKqMaH8`Hod{MntCv$)Z;xlxK6=diY3nqqXPX
+z^Wd?v;i?;6R;fD0`Zgl$oS1|BBBD-|$m{n$l~7Mspvz>kHSEyoRWcJkF*^~2&2aB{
+z>pIHHImhZ{^vWCIqr2nQf1530o3+XV%3c6ToZ0%NqqqEOl<Ltwmd{DsAigP<F^P=(
+zfSk1jxp*w;2*{CcJM_pW)|~RGrUs$j(Ps}KJFzU@2%DX4umcR6XP&)YeFb8iC^v&L
+zs{pIg3z2RhYMJva8PzI$o()REsvnO@)4LFFRFmTQw=Q{i7d?yKh#L<tZ+FPgy{eA+
+z_B&Q1EON9Qx#gY2n2nG1b8vCJ<$I}~3rhY8YAGAXGryj^QjlHAzfEK5s$|d|v%^;m
+zLw@M!{pj9K0>kYw>UU6imjW@(D;ZOQ<h(W|MR}#xvA>JI`arSIsOq&ig1RZt`tD|H
+z`UF)%CG@%K4h$kd*N)tczdpyxnSr{LF{^!@w-Um!OHJ!)@6-6F47~jEX@SQQ93MuV
+zVKeN!rGu7EFSOv6&^)Ieq~{B93otEvw^)@r`j@&>Dp+`fvJ>g_nM>|K*9Fz^J4FLz
+z21<sDw#rtK=`MXF!>SE$j##hy;UksHux3~{3LMf|lG_rP@|;l6P6_n0B~t2lo&yZ|
+zsd(A@Lc2m#OO5N)o;}?;xJEGci_aB&q|buWr0p;f2mLDDPSJ?D5J}p+_p&{bfc|Aq
+zg+OxAf>ufhoH{YCWIpclcAM*4*vZ!P8UM=#kz)?WP$jP#>3`)z*cnX4BCtuJMjTgR
+z!#ps(4#<N_Gic*{hpW{8<?=A-p-*F?I=64OYMLBsZ6(QH&kZ|dku&ld@KNr0d<NMr
+zi@A&^Zp=OPk<3q2dilh7&q85iiVD_0Ze1~otgI0ruS^?n`L`o=je0Wu+z7uljBSoJ
+zfsb#HkDbk*W0t-DIDv&${6gs{OCco%ylYg<I=v11hGQ|Hko-xV!UzgWIoLZk-Qs)x
+z>{t{6tLsC0-6Jpj7eIB;av~cd%0wo0!pZ8mgcc{dfA;h-Mydz8Sv1N;%f*t}CM>GZ
+z@y)R_V#MH0ppcORY)Z^rm$NowXp2i9(5UtrEAGTv1@h{nXX;*nnEDH;&MSXQ^@cF}
+zKbucHDmu?UX&jAgsCiWwVzQP19p?y0Iv})(6bxNHiq6YFA<6r?zDi)TjOex8a^JyC
+zkK2b-<tP0LDe!t6WclH{=_}@!@S_$^VXxFp?LF%_A1XSP16{X_Kv{7JX|AE81y7_H
+zhZTPnn2VtRKFe=}#IROAE%CAkx4CIquE}T2wF&zR^boUu;eACvT$%LNW;F-J8*s$N
+zuYPYZ?={irJIK^LFJtJErxaK1<;7~ofe=_~9(ZEo*734!FN!;Vb**G4oKUQzDHt&&
+zw&j$E%vOUeEsD%xEZLk0^Kt261=UV;uG_Mk-g*sg67QR&K-u}0+w@L%S#kcB#VHcU
+zw#$U=`HSG1=GUp~w(B3?7eMlGtIKV$TNp!`1H^o5EWR`<+MGM|+pD1@=9mA{S!{_t
+zRd9fv;?}-l#g5W>_pa_bW0W>rcU?<`)+Jo;nbIi-^UUXp>ig#i-}}3~dh>v09?J|`
+z;mkC$X&!<F`1(B6Zr{`1Q~iskm$7knwr$>+*&2BMAI}3l<Ev9Xech2K@a}TLEBKNT
+zUH^@A?47E#e&-ppCZujA$Xrv&%AZ|sbSdeJhXH37Y1UxC)~{9JfHxkN9<neOabn0I
+znB$p}qYfQc(y*g)iKiJCEaK&=QN`YH{a}<d^hE(ClIqYfEGm0bOww=4J{HCLSJEm$
+zbegIC#R=fSW5=%t*ILE#IpWLEj(WJihs2z1xEX!ovY*)27b)RS<7Df@!b*wFL`<{x
+zf<0mjismB8cr@$+eVjXSuYGb%HWI!gXBV%n#1qZv=d+BWrfpAD4xDNv>eU;^1gx0z
+z+^+XOOP9A-B`VDby!;}1)$#i}VTw(-C*i_vqu(d=j7Sx^$%?Mc2V0%ft3e4rGj+OL
+z`<5o>Da{Xh0zU6H#c6$(z&Ydp6yY*)aV%PfPP*2Z#Jpr@A(8H$?peEDc>8C=_ms0w
+z1lQaxKRJA-NKJG9Umu@aU^?IK%toeMYMeDJf`q-fkf0E2YYZN@5>`5W#urDxKhV8x
+zKj@h=2q`rxHT}%R*4{v*!tCHlwX++z{ZY`IYG%;gp`}AAQL(}|g|ahTg+%=-4_8aH
+zh&43ysl*4z*h=Fc7L%fHhR`@!iZve#W7FUPrJ6GI%n>y;jqQs`a_u$X_;YD{$yC;7
+zRr<2L0X%8v^Y_A=GU~WVK(I)sV!z@Y?oQ5W?Gj+ZY26aF!b{yFv&CW<dnUE+)tTct
+zEvDF(N4HP4a{CUluMAm=dV8i;wn{TrhLy0jwJYI}xEDnhr!(n1=-0~uVKt*h>!xEe
+zY`g^>{Cj6z_uTVR()Q@%4<Z}qtnQLcR}oi4tLaAW%^@~rQ7Ow4&ud>({ukoDqUHW!
+zD^C!onFXGY&{Wt!5_5+l&Q6gYtT2U)4{rVmc!eW<5KbKXP|zjPm^IL6X>L%f<{3k^
+zy4PZ8fQ+j8{fDDtu!XuXJ&`!ih40yZ-uxdj^f~`qRGo&E>9?{}*T{tFNVg&(wRvs0
+zx>R@-p(RVtoIHL@j-=iSMJQVu;exbScS0F8&TOuRRn*}lKHJp!(~(}}_o|j0U!5h@
+zpnvbh!d2?jHic3z@(J=21*<7K3u60MCFZ{$=6Wu&faWFgrEnssQZR;q@hr+M%qr2L
+zlDfeL&C$sQZJFHD(f`ydEl!cF>6`)07`cj0^m(225D_Fr-Yz#fH|VxD7u27XIxp}~
+zn}#G|Pr_kl!Wf5+Ymu@GH`vO|d0@$>cx<G^tKzXMzFLmjTWYj#UNBuYpy63s8}j#h
+z(GCeaAiz5^^(-^kH!Qkh^F*Wzo4=^O&t#SN(uP7yY*P^wLG`QpCGI}yc+N=8S=8~J
+z(>i1dI=oCa>2PJaEq!9M#)z($;E_DxP>HemC>NuN{->TA!Llrv^lyJ+lXFB)Ywy1G
+zm4hqs$}&#B<{0oo3PX)N7+q~9>rIQCcY$M1DIED2bwjRN4qv@v?ZPtongPIlx7AFK
+z#+DTp-Fc??b_TIir21A^5DDFon?MNa92r76MxzE6K@Ktu5{G0PiFY1t(g|)M_&;YU
+zrI=A)1^Y0vgvdy}E3n4^!QxiFNxcwQt5$H{GgA8gH@pFU^sBb!?2O>^ng=j+M$*>t
+zo=EAR{1zV^Pqm_ak3+%2Y?q5$qUcN`FR13Q0^RI(#HO%{#Ig3@f@nkgM}841qt&C$
+zXFP@*9>p^fyMi}<t>>M0_J^DBy@O8*;{x3C9=R;*togo5a<*aa*-^nzh7xCyEhDe?
+zA3QO2*;F9QpEmmI;JEF5+^ni=dZO2PZlvGWnlD;o4khphJqL^9=b$9*uIS|TV3ymT
+zgE+O)$Of{W323vxA?W1&#DI15wTn^78EH&c=M@K%^xJu-#_+#f8c9P}eF)C8IeHpf
+zkP?&?-Dwl068M`)_gP=$xl6^_FJpo~wDa+FJt@U<SNoJYkCz}RC)ZkmL+EIP3x~;H
+z|Ah2v{@HSbT|<P4X`xRKu(dile<yjqZZi4mfHTg&xEM@Q8V7Sd?r7CeJX&uV7xkv@
+zDN4^6NMG^vzQ%j!f?42=tV>s1c^hAo&dO|8yv{#;wL$d$K<>xRk4a%=Lsj?p@`_JB
+zvdnhIXH8&_eCZUv_+aJ=_p+z982-9;%LX>YE$~n{8aiHx`yeVd^Id^5`n5Lae!*F0
+z*Er%$S`0!a%#ol@_5F0IDd)51l8EJ$KJNlTusnmGjk-*#b${c_x4j;l^C5p68sr1{
+z<&{$2=4vYOyQW?c?usX<1|ximu6#gR;;3d*jk4>*RK!VUE2IC)oLsL{XtHCbkb|}T
+z_)nhCLJmFLdh#&ZJU^XVTMot16s!Ht7<VUc)0A<d{ExJsM)=T$>4uBfB{Z*5&Qek!
+zy>CbRDDL;uDr3J5%#qpP;a3H%+e|!OQVm19o>N!^NJyn?irO3ID<IdJWM6yj0$lKg
+z|0iBO1trVrV{M{!e@+L0Kx=p0^xCSGvo{T;*Tto~<z4H#K+;~*azQG>W@G^!l}z4=
+zGG`83W4;w5&I3`Bed%j(r4hFiwuh!E!_cM$Ahb}I%R)}w`KD79tif?~=IQS-n(=k-
+zt_0J)8`(%tB0g__wVJGRQ#GM&6nY&N(ZbQ)|6}x_vMb93!p|<I>UTLldc2ZY)1I^l
+zm%r+1e=1dv<LNOb{uN9uzt}N&c7hvh5f?If?K#gkMII!u*cKn>-=~W5*N<#~Jle<Q
+zo3=wYDf;xOo0{q+nEFJNaULaP47#s9Dl;r!-$e$_#f=#WJ4_sM=g|@VUflRtKH!Xr
+zCeQ?h;s);Ne@QFO-UD!xw<hAh7j4USN~DJpCaM}2X3K%m2$-*O^InqIo)li^GcTo8
+zh|LEdTX3oJcrPI0$Sn0+XBM4@JTG!V+-k-xWCqCgSM~GU>)hQev;jXJ7NxAybj{y$
+z16feKPZ|J-H@{hik61Oeh?Pj*YFVk*Ey7I<=+udl#NRew15{T>kvJZ%ecnFS-r0N(
+zb9*(;k|HC2<!8mmwl+o>462}k2pa&(`ch<$ez48#z6F>|t<j!1*J>LD)ue$MKQ7cv
+zUf?kd#+9zNKe9^i`CJLW1*N@&dS)^aD>gy_Qg6WSSGm!ieQ*4uxAUF|Gj5;(b@6$<
+z6OOWW(!Op?Udcg?NxicFu42>AecfM-Z`<bpVS<6AfBd}cldme~-e5?vh5LRyeVNBV
+zyBy6&)%k5am~Yul&C?6@<V7uX0M4oo7ne?F6-cHSVcV?#x}z^#tdQa7t$;bvA`D%D
+zP-4Vg6mX=Z1v5rJIwe*2?l-fkzZUrP@Q*e+>eXoG3gv<YjP?vSq!-IkE|Y4`_*F4W
+z5z9`TTGL_Inq7UEmIH5t*VTN+@z7|wV<PoM5sP696JFT-iY+@EZ=pbqq$YtBX!U!h
+z+cZy;1yg&&Qe%$l7m#tuH)6UuHsOlxKYRsdF<yeLr-lqTR`A3Q*2K|(pymu~*pw~l
+zuvhTS&)KRxyG3>oY!<3pf(^+UA2bkM*OO#bev`PcH7~d5>J?2fuQH`7SK*1@-P-2?
+z)f(?Rud8TU9zS!j&UDIi^{QxZYU(PmsT)^w2LNPvK1u#rWE+os>cUWfdGrcVGtiN(
+zDe-B>Ix{}&4G2M1lH|s07WlE+)1~=g+OBiB(Xo0Byuq#4?}^f6o;+8MlweiwB8@Jg
+zs2R@S&ii{5sdzN<O(V+8^+z)rQTlb1TX(LNP=u<_M)b-$*QbpM9Q)kz_{1tKy)*fc
+z#r#0Ran16nR{^K3^4qwIiU~=S{-v8WF@@>IHe-#tAB{Q2_kYq2<?+`@p!2Sggnr-0
+zhlksQniWgYoJ1R5F%kI%r@)bRY+;$6TsT`3p(MfJ+=~<pq%Z|qX>0l__iGnUKf1pX
+zuQTzVa?f)UWn*ZojV&lT?-cHuA=;!344W5NrBC;AZ9``k2Nl223St+`(C=}l*^~H_
+zbX*;;6xU4C&I5FHj7l4CD8{Xn7Rhl3omw?&Rs}%mx*A^gKM~USsyVZVJ=Snn+kM-Z
+zEA6_pSO<4u=9K*@Q=%W;o^-)l#!tRlTKqH7D6?|*V_8zF={kD9hb6u_9<xZ;ZBF6P
+zTmn>^y}q}FRdT&Jr3MYUmxQ%Tlp&opTrZ1!K1-heS}2wFFg(xi>(<6Ld?HWM`Hed0
+zuZ`RZRSEXip+w4Jo8MM$m<N$Orj=lWZrEWYb0{RpoA+D6+s=MUqmoRq64Se~H34fF
+zCn<vxMg!l+IrbhKR-2d`AAxO8p(VD#(T`ria;?)o4H>hI1f)A?JkN-)YVo8CL1-iX
+zLP(SUcpxXW&Gi|09Ky%HIQ)|MCa&Z@e%n7d3=Sm|`(3U;j0i(qKikUNNDUs&tg2bI
+zd;b1U?F8*8%<`7N*D>>w*~F*8YXbRJ5#kvzO4#J}-q$ErA<uLLv-JeU`e}f>C|0ws
+zfJMmd#a@E8>X%CB5i!N`f6en6{m0}oV&s}r<tgz?cgXycibnh^J^_ldxQKceW{1r{
+z_9lkua}aA7fRtP%3mdRXqzwo2i&-A&yd&?QN}Vj)ew6noxlzzjQaD1Rj@Dvl-<gL<
+z&9w1bg$=UCcPJg%^fzoaDUG*~T`BKqt>H7f2DaJh#D5}|c;f(eDFuV>lPnHrQMXC2
+zD#F&}1+bjJ;IJRyMpG+u*m#-@rOs2#*yy?Q%a4;pYQu0|_(*TUM(oj#E}(%JzcFkp
+z^GEJT#`k5Z_m8bg)5c-^)!OVY&z~Cd(fJ$+Utso@Z0EjTbT2cN4F74nywD@;nbpsJ
+zq>H5xXMe1M7hMD$7_+j#96^Ws)Q1X%Ga1LA-TZb|<=8m7<nfl=S1K8QFH%f%6y`#5
+z9<Qyz?hRust-ONu^sngtEibHhhUwy4;>}$)5U0yz>u#KxVrr_K05YhHi3W?smxGEg
+zDy(X1+Lbik>?N7e*QbXeTJMl%+}5zuOJ~e(eQGbKC!e6R-l)`Fs`#R!71zE6HYB#!
+z0QpNgl?(vS7a)hFdZJeLlLAYDo3O2xnkI^sNZG9<0O4bvfU=?4JCiy!BfjLNdNq!e
+z&fpe6SPxh<&aVIt`{b!q<@8;nre<#&VIMbsn0=QAd<vm!n0uLnVvMH}>&&pq!Yhy|
+zuwU{AxPIoXmc?|ysczK^OACG2ibjauA?L<kO%uKaBF_?r`JdaRPODxdKtCy8t%{Ws
+zk*=C$M`x`sC5^YZ7qJ|{SpejU!%?r0eaPRw>_fn6$8Y&WBD9rbn;t}ut@g!*9{OZG
+z)3!prtGkg{DhYVK=?V80e?o=I`}O}&Grgmuq9cc1j_<G0vW^I*^O8?_iU@=7`qI16
+z1O}FP`6P0<ux2j_u*?h6yG1x#^%eGu<?MdYW=MSIqqOA7rJ-}mS9uj6Y}!XADPA+N
+z{cFUuHBUZnWUZb}gQOE#Ap2?8I)lj3v0lXsz+lbE1#F)&ennog^~tmdPVV(b_2=kh
+zwgP-Ng7*_j+M@Q1nlc@1yx$|E?qCXq87vtJf~}u^9hSCleBsZ2USQIouy~HVyAvS9
+zb$N%ha+ed}3^0EPtnsR1!8xF)QQhlY7I>p6oyo8D4H&0Y^l|BS+fGxz^F5Y)D!9$`
+zu}tps3n~A4AOF(Jf*jchW;+E1^L7JFHNnEtl-rYv?W*$wjv3yQh{&OZMa6(F9;nyv
+zMe=Fc?9}uLre<tV#mVz4kyLcWujR{jMB(v;VsT+3wa|wS?f>p)!dE=Tj;?^zHmcv#
+z_P?T|-ZZ8w?YcS)_z~gb9R0><&-d%P$)!q3T^rF}#EVJjikuwo^oPOhTjjKOCqrXN
+zX4!FCwNU-bV`xkJ!|Xc7-U>G|Q+Pv4ID}9^Th)1EF<qAtz8;`%q$&k!mqPv*os~9_
+z#($CaS)t$Cz&>y(t7nN*Pv)MUusOpxo#is3DL~4q<VR`Ml2O#DUES9hU|Nwm9e9Nx
+zpbzz*=)q2qC2$oDR#03kj5Y+ZH&u*dU5&1_%yP{WeT$1uXqrKvtkp~DZmN$d0!G8n
+z3jB4{(DB^fqF(sc)b#py!Ya4`kVa1xOJ{%w3rAH(W9PDc0K)pyrzNIwbD989q`?hk
+zR6|p3hm$b`r#NFV#R5~nY6PnQtfPkhK*3utE{j1$zMLY73a!PaPrn{GoM`m?zBn2v
+z4Ij1YoguE#@1{uj8)|4H|L+c4Ts$*C#C8$)I&V5t;4o=~umH2Li2~j4k>BYXBjqki
+zOIVesGx}d|7xNU{dtkX!h?%q6FTtplvS8W0xC<zHAu`+rjrr#qO8b`Ix_y#Zm?p<i
+z%AkqLXspR>+@)VFtrbxDL<tyPIEHTZK789QhzuC-sZ`Y(;PAL&twwsYT>d_r?<G|q
+zEIwGpi!LmzyV;*>wJwMhZ5T<l&Z7U8dgX&{L$#T@Ku}}wy{wWtE;6j*gCp!=8=bqX
+z<Ez$h2=#2uO)6{*X@}vi1wQW37R+D}ZJqd5fCl<H@{BELlEDjs(0-jg#y9{XF<k&O
+zNVG#v<61fSp4!R-E!BNp&92`4zhW1bD8c)jfeEtd;~wvkB)0jZQE&H4`ULjnLcxc8
+zZj;YPPmdQ;*oOpptRfx!_qzD-D@&n9>=oeQfrdF2c<``55u?Dw>){*5+o9yNe{Rq9
+ziu?MdPl$NgdD_di(H+={cs4u9GubG@K@8c<Eg|@fwYmfyQF|Yf-pMuFk55d`d%mPN
+zcLsSqYbC3Qq~t=G0#*I&BOynci`^qk>I&<rv6qza-<hHFu&k&PC11a*f>z^Sz=PKx
+zn2H9&d`Q>pm3D6Z1$FACycw}Up#g_#>2rPs14b?hy#Kse-&2Dsm^9==zlo{?WYcj;
+z(RS?9W7rGt&xq%GIIoJoBdnCMOy-3}f3f(VV!)49s7sp&g49pEfihdQH4H%%%rEr~
+zejd!VE=awok8E_Q@3q~ebG98XMYq37s3~npU@o%uKa+8!6MiCd2ia<wU@~2>356AY
+z!(Z;}jtKN`THSk%)RXkbLmIt?+Y-DQkC*sk>N)L2(3uE*o4$@Y($68oep=F$1Xlg?
+z<l_8Xux(cz{cQ|0p|})Z%PiHa&xl{t?4)PR!Ve^B?+whm3-=Eg6qWoA_digL`dI**
+zYqB-gQgeQ*XX@b-Sccorr(o#ggl*QYFoBv$4gbsjNvVoIwlWmtv54juo{x=|optJ_
+z?grS~MkkyW<TRE1GpOpo@{a-OsXpX_+GiHORAN&O#5|IjCo`BA$v9d<X-4^0W&)pD
+zaQUxyAP23b#l$te7l%KrWMWwDEV~JySd*aRY~RW9++LVJe(;J$oVw`@^||4VNq<!S
+zdGF*AJO>l!4WQZa!2uj8*SJp9K)s+taJg^Cw?JGy5RtbD>aU(;>P&FrGA3>$Rl+7v
+z$gEgrzVZaeuNSh=GU1!^%!{K6KWal{Bnc=w`)Fyif^Dk^Hi=HacCt&c8OGhG`3YfE
+z>&+anA<htW7wt#4{|4ET8B+O(9E#_ZfTX&%+rJNSj^9KgUk_~WXBL`gegA|Ep;IG7
+z#bF=XzEA9qK3<qnh?(g==I-s$k6oMQd|pkq6h>rxQgFQ{`<iVCE^ZplSwmKMpRA&~
+z`i;wTL#65a<=IDCj>*Xh@QH<i%Vvf~{Bs>Ij|bfiy%Ow*Ke`L>Iif_x(x}JL0akQZ
+zHHcQB#_}>)V~!W=0DkK*=6?BLcaS~0L_~_w%IOb@)Y42u6k=-XBFM57%57`FZ9>(u
+z;L&RCR1`u&9l+M8CW*=U!SDhaI_Qz3VQ>waSx?$7_xASB%=;r~F}!KN>h84zw;~-N
+zlPjDzgumC)+K>_u%9@zy%K*+rGhn(xv#mGo!;4&z*ZrOPGGEq;t=J}?N3#(5IXywh
+zyyhHPgts0Kao?zSJ`{Wu(f`_c<=Nhbel(h9O1_E?1UXa}rUm}p*f9SwZ{jY_2#;eC
+z-NIQ^BcW4R6?WXaxA!|1%k1nfTZB2dzjgq~`5w7qG%(W>;XHHPdnp}V=`GZBPVCGy
+z`7^$M+y`}dV(0d{SOc0to~hsWx4r&dc^rEya&aZV+zRUT(j!YzX*Bo@)V}#;p-BJe
+zeL-d>9mogZ&-G~%(x$@kwbGc5w6yZ01pUt-TT9i7?fXxzJy@&jEG4+AIXRy!`n`w#
+zUjQu=((IYOO_RH?R6xzQt?lji%`v-VUDl|#wSC+zvn9ghc-?!^;*<A?Pj1E;NCE3*
+z7NMzKT6swh#=zE2{AVt>SV&%?tk{B}aKnFg{%*8^voEtugfnC6t6}OPOlOuvqZkk`
+z{s7%esqLZjXci*j-7d0BYj?;AKBa5!Y6oZpB=f+;TW=rok{scEcE)L~8wG2zIRD9A
+zP6e%R=!-E&pDw6gzEhCY_uYD+9d#b1C!zarN~;#R3qBi)AVuJ(EJCI8=^rG*Q+3EH
+z!z8*(Vi*215}U?UF9}U2O6%JP9==QM{JBd`<sJGl-yiL<tInetwy|B*3Gmw4CBbJv
+zo01{DSg$kg5k8-CIiBZzcE*M5lJKJ`{xf8m^h>_f5S>2P^N_9{?fIA@1i<;0eOqU5
+zzuyi!k5Zd=ZYM3QE8G*o=Zkwlr`*auiIXvE)y}w=(R;wB)&#8x&iftXb3GEBqhM%G
+z_>A@G#uzyF25q4cb%yWyo(%WHUC=Y11f6ncw)f80C3;UoBep!4*RAM)1)sM+#D23(
+zlust-20lX*2<;r7>)Z#)F7@N{SO41EF&yjSXtV2T`t&B#58quOU}xsg<#dyM?zQtM
+zt!;TQFZ-1`<OH7&XhR@Pd(&qM*`-Vp2{$^AG$|ORR;wY}XJ;HiD=o>T9(?}lPrMz?
+zL9{Zk95C!XqfIPT`Y~ZrkBLb4mgQ@;)GjUOthPv)R&qpw&%SM9Z}m)hXO~)gdU{%C
+zKalK_*d2V{BukIE)+qnmtMq+Rz|1(sWNnRGmG4p;lGeO;*y8v><`tZ<;4{j9ggH;V
+ziw#3-%BN-gL2U>j9BC{)b8^46OA3-+x{uFa{fXB%f8<~L^!vSp%UXLOndGN*$@%uE
+zg7cjv=RMyPo08~#E^@lT2#=S?w%~I}(8bvPkY2*mQ~ued)}9U(XvsZc$Jr&Z`|C26
+zES+D+gtSmwtBnbSDYz<LePqNVt8eK9iLT9z1a(_FIpKO1#<$>eAeF%8^_jG$e1g(Q
+zU7N~Og3noR0|{YzfX}I9sU=>dsKa)8e*WQR!k0&KLy6PeM2i_X*7eOr;LKE$-G)?Y
+zYil?2Aba+UBW1rc<EGxLtsc!04o_7!J}cILR+UC=75v;s+8gtq@%O=Govc_BpZCbp
+zCqMnI;jgF9cxOK$!*uG_$n>5$?<9I(W8?CEGe_!+7ZnRWC(w#j^+jj160=LKh4C$d
+z&-Ax}cA|YZ9G`#pC%+>ZSpooU6hH)Kpf8X8IK$-m<e)~iy3Xv}>SO)lJ&e)0)vdyB
+zu<oa>Evl+~nf|3m$O%3t`^%>0Y&*>9sXAnHIYaSjl!hWT-%<TW{b&DuFjD7z!+z~&
+zK6-Oq#*(E#bO22nmTm8vn<&JdzUIT2nDKImo^&29x6g8z`$dJHk%SJpg|0#HnPdZH
+zl#jdClu`qxC@g?a8jjDWLxm6DJkN3sd+dx0*(HK7rYo}avmd+YXiGwt5Zu2~0Mx`;
+za+klHmxH=h>@A%~3vaet7|gq1hn(Ou(S`!r%+cJdf;!{wnN|vVj#;C-?2IEBuzQCr
+z-LlDK31Lny1JFvtx(TCE0%>aN2J-SyFE(qb4OxD_<+8ix7A<rZd?wyj0Oqo@Od-2e
+zX6@2T;`b_fP`$_6C8eZx=^k048ORcFmP}HLQ1?L2Jl+sH$8Z@HF$L`<e<M1|t255;
+zptHl;x|uIkBH>%Eqe1XF#~$D6GnJWcdU`V1eD<mMBmyd<Zp*xg|BMa;LS3jF#a)u6
+zmpW{p{PZ`II>Yuft*`ka`baLPSgw}rQdSRnsadAQI^+bOvyr}1^_i4X(79k@Vs@#u
+z!{Go*v{URgyCfq}uE|o^V`w(Agv&MWS^u646HY_va_W+^^<_1?bRMm|`PR0`EYng$
+zcLkqw(sgQ@56U{mI8>(C&ba&cB8XWY>!aXv#OhV1lH^jCEb&Vc^T|(rGyR)&4;p&b
+z|Dl(8s?_P#tjpt0TIVhcJ|%k3;$e3sUh@(eCc)<d=u<@%fh(n8bS4b|iLy&wA~^N+
+z_LyA?a|DGboybxLpEM^~0&u9*saE^V^Yi22;;|#@s(a@lD-epk`7%0^+K|=FdtX$s
+z;`tbHUhD`y7u)wyN<C9m<ugom4t!RX#`Dn$J_k_#&>1J`rC<BmkKg?FPk!nfv%KH;
+ze)ns9>?5xLFuw4m5Ae;e{*%YSPA}bQcv24Jm-%Y=t3>bl?8D4OWtmvAOB(~=3aafR
+zOeuvbm$vc5*`*U<G6qU%!Dpmttt7j2i!4##9dnVT?|J7nKJoD|V&w~8`T$@1@)!HU
+z>@TZ6CzO}7w>P4ryqvb*DPaNt@5(8_U1D<;d@dcQ=U)U~Rrz3IPJAB5OaTzxB_T^!
+zYcpqN=@TD+8_bMf|I+)tWQoCV0R49!k46Eb9Zkx#{_x#nU7uf*2&5>h;e^(?T@OoS
+zlrxyOJ6L+I=w0x+&IXk0kY1%!K7+xDKr|mdwN_AC4az$2(SI7F0owP7-T&ifzw2i7
+z^T|*BQEJG88TjYE``hr&$KC>i@#|mu0Pp?oZ$xYu^dEol?%)4s{jvh5Be``wP!LIE
+ziQaQ3B85l{%$<o4e6Gp`vMd76Y4+k0_<X7kh%V;XX?96#jXm2<vIOAI{rK0@1}hB=
+zzqcVv0PySoG?py!r$2c2|Nbn{Tl9@=M#&w!gLd1q_l%sPwN7gG+O?=%{#hob`R<qC
+zb9Hif_F#EjG?7B3Gm)1dg2MdxR75aZUDllnJ}*e?D7l`kkfs0fHd*?!f8|{qs&o<y
+zN`(mOd*AsseEg$tfjN++um4^gS$hB7fAEv1d-gaAkCrD`z~R?d(UEi><!atLL`>aT
+z@$>mvQxMtV6Z^wwThEk>K2zw7%V(or%ATqNto<;;f9@|kUqb1^;$-PBe+?#KCRR6d
+z;=bpdZ^L(f^er%eFZ}lV`1)6Vv)^ah=fC~odtdy?3-Z+;s)hg7Jdm@_p7%HDJSxI$
+z#=>*mqup7e_uTMl_lZxUJcjfVQHYrHSd>{h;~rgmUss?NvLs}wAxo+7Ndy=jSj+dk
+z^BN!d$XfsdU-+l-WQmXO|F19Z+rwXK#GI_h=_p!J`1ct5yFc@>Bn!-Zp7lZ*R&z4T
+zS=>EmnWZt$cp4}86nlw@TySxctI8-y*&9A7XWzJz{n@|#wPZw+2+&G_!T7{?y~ekH
+zTOdpS=y$$_Kl;jVMUy2D{|^Tdrst!>vu!^Bozh#&hHWekzf@yJj_pdjLX$i?vN^tB
+zOzV(F@#CExUF-!}N|9Ys4Nn1p@BUarmH>Ql1X()1|K(wX$u|HG@;c4YTyK?H;)jAI
+zdM|me-ji#{5}(4DGT0n5DLh~CX>6B)ckVxFXFjo?Ed9Zmj7+Tk)QX^Wz|?nr>@{A$
+zegy{OH-6_^_{Q)5zmv&QFJU48uAL#*N((R^W|;omU-`qN3;N-kH*n4aL^vF(tZufo
+zPNW1PNJLKU)WB88Wx^dn@L2$XUy#%i0k7YFmB$vDK^;|XEuN3ZUE{N=%<iQG?%{Jv
+z=cd+8W{H81fAlrpe(M#$z;Ax}TlmIT(~u>gr|8>zhUat564A2R#4v8dci3lMCYw>*
+zJ<KVJbk5Hb@C!bR@X3o-69i1;kx$40pJ8MQ?G~Rz5VAA_K8;o|T7f|L&X2yv+i$-D
+zGw_?g`^}_e3Fyf%0f6(2FjJKqhciZyX>3GNhxa0C9<+>9ldXdkh{Udy%_hqf1S=EY
+zH^FBi>>VIl=Af7ecsgV<P?ZQOlcT|>Lxm6DJns^pGGI47J}aY6$8aC{$lG}J>In?S
+zKlx|h#JB$7|4T}ifGAmkP{Txx2;7nxCTp!k?_1cXn6ps;pCj8P_$-SwEirFSvP-v3
+zD-EsG?(nIUsCuWyXCO=A81Fm2<27Er)sUs%orf#|eZrM3S)w3}j7HaF36AX9!+CCI
+za;dC%xwTH>gn?FDi^JitK9S(`*(JeeaUm`I%%Yanp~~YP5P>K!d@8MXhtEA;^PKoR
+zRQlAl|Lx!L8i%I?JOf|)$~W=;*M55zveZwQn8OCc0D;4Q3u(F6bvTX_)#UA%b1p;#
+z>)ySjk-y-xSU(M(X-IEXH6t%Fz(tPu1bY~xb|a{&RFer2%9I43he|_h0L*y%_1jIe
+z4dY9{_bt5t?tEkkh&YnF2*?*Yk7H)kwH4LmjoI4Aa$zJ&LJSK&%e7NIQ+ms$TXJDl
+z?<jmWM{!S2huyT-=hh{hQ`9mPpHBx3qr*wpTd&{7)6)TrCbKj%SpxbpOwIo0JYYDm
+zD^dz?KLzDl&w)@m=T99dDZbX$;;n;0bqFn(ZJFlkUzzdD9+pByK7*5eHA)3VV3os#
+zhOg|yHCykKU8imeq_tL1)Ck%wbXnGU_)7I&uWQ;u`>sbD9q`F~66U-2b*byEj|{L{
+z?f$k}KUz_?c<$ccMr$D1^LsdG9IC1p4@-R2O&yhUoYX&utVwf!2i}LeX0QprYgALG
+zn(#h*AOHL=;h(kEFqN4N*4}gS{g)Yw_$zHRw9<oc&CNZ2_4eyiiO27J<s10m55F`!
+zS?VQBpa8!17_R%(dEdz0^GVyJeV8u44*R}V1V;>Q2-*a6wvotMU%{bUus&LN_E7ET
+zZb(%3@7G`ZzOPg$guGn$b-#Kr*zt)FPr1J9?-SfrEz^?s*IkZ=pi>?dzPaA>aZS&4
+z1E)0mt>>ftsuiFvjv?o}UT<$-->vI)?kx9k>pI8cI^bDlh3AL&m(D|a$6WvA^)e0z
+zbN)G6@2g`5`R>18`d#kv%lE$DRZ<>$f30^HpYzqB!UxWt4`dSD-!7?3;jgs1kwqTx
+z`AnrwnapIcZuX;g+{~2y_WG;VbRqpPo4+Dzo|}F=g8=8<>2tq&`!x<v;TZ0BzxvI^
+z$WlLHYG%m=5E4H2kyp)pxzuO>)Htue=0E&^pewz4I+=kJs|A4iSf|QFhG-?fQ;Li0
+zO_+JTxL#60H)D<Cs&1Ful<PG{gYF#1t#yC<@Oi%8w5|2|<GKHOTOSvHy)TuswNZFl
+zv$28s<eyDtlKIc}{!Yec{Su$w{@R4{i;Vr%SW{Y~O4y;8`}GbnT^XppXR^88Zi&-}
+z&OjRjqk!Lk_kFzo?s8<QpD-baRw@EM^iN^%ZWBd%4$-q#z(M08a+~t?SX)%D-hwBC
+z+5_GrdAf1XR{*5KaSoa4biIs(?*riI!qKPam9LjCBk)<SmjH%_ZLfEsQyE7#B-wke
+zw~D~CHf9*EZF7HT!n1WAP$rA}3jlS-c&-xqtMl_qKvm&GPp1Lpt9)(!Gc*(kMgvbK
+z?K-yi*ZPp@P)&Kpqp#L^fYr;-tDj)~5#FacHZ-%{-{E+!w1H!qWj|{FUg^&DCiIub
+z=Kjv*ue3L#e(%*2a4^7^zxqDD{?*@Jlq~hvFg4LxI~}DnB?V80pjEht(;(^_Ux~t^
+z$A16AqlfhxZE!?5Z>rs|IA`l-|2_dQ<k3p2wBP5e&(ED&iP-Pg9=Hy$nAiQ<K8WV(
+z{*Jl6>+iSMOXQ(+h%wr}weHt$_It?pAO4=Fo7W2fl>rRJU6*R~RAR2XcER~v$g<6V
+zTkm`{et_U~G@XN@srR-0e(l14IpI0>{(9fmD#l&E^MG}P+5t+_=?LuFUoQQXw8oPO
+zHA2_^>h$?>``;gZ|Ac3Inc{Hm%+Uv5T}OB6`tvHK;hddze>?u_(a*oQuRY&CI>3&=
+zvr?+T4PW5q8b@RP4kjE-xZaERMSH}2ce{P~eUA{>S;rTSH1+2v(oF|`oZk!nica_U
+z%U^vT@BRMrWT}@h9Y6dAe*fK0ijjg0xl(jGmg5dJ9s76YrXZIY*7=jZ!rFDBnh09c
+zi9B9wk&gX4H-(9wkxxN8!Un1pftoYyWY^1~X6E{OwW5=AzQ}Nl{riKT^S-TiczM05
+z!CUNgX{{dOnwepn8lffb8}lVT`|hvO>f&f}>U~CYy}9Cf(DimA`TN(4=6cWfS2ab!
+zYg+4{E2Bfb)<nOI&cIx2L(S@#=ki6j^$lwY)sXwEa9MMc%3t}WK4=P_sVRz2>EAS+
+zi?O>IwC>T`n7{j`amxc~{qdc@$L{Z8|Gm84<MD_OzW#fwkfr_%)A1X4K7M2I2S1m_
+z=o<Snx3l}~<o?R_iWPl-_vE8%xsE8Ci!1@XI!t0>Vq#)qVq*E*oMcG|lbD#8n3$ND
+zkfj*H#KiB)Qj3X+iHV7c30ZnTm|*Ge$#RQ{iHV7ci3wS{Z`!{3%I{Qff8x&&(Vvv1
+z7ZVc`6B83F!JK{mn>fDzzb`?SfR6m_Ti^ME|1ymKm*CvLBDX<IOiWBnOe{xZ@BWDE
+z;};0_t4ook3&PaetJi=0-<R7VCMG5(CMK4%ElHLD>5>x@6B82?6BDu|gh@<HOiWBn
+eOvuty`~LyyK6y1C0-Le`0000<MNUMnLSTXcy+*bG
 
 literal 0
 HcmV?d00001
@@ -81726,10 +82722,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..0fad6e0
+index 0000000..81d2458
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,233 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -81902,6 +82898,20 @@ index 0000000..0fad6e0
 +Up at `+0xBD` (X `+0x89`), a byte for ours and one for theirs; the words are read from the picture itself, TextBox `0x215` and `0x21B`
 +(X `0x20F`, `0x215`): letters at `+0xD4`, how many at `+0xFA`.
 +
++### The last screens
++
++Each is a bottom-screen part with a state, its layout, buttons and cursor, as the two above; A and B stay the game's.
++
++- **Whom a move is for** (screens `+0x84`; two, three a side, a horde). A row of the game's table, by attacker (`+0xD6`) and kind of
++  target (`+0xD7`), says which button means each place, which buttons there are, and where each direction leads. One button can mean
++  several places: all are lit. The places, from the left, theirs then ours: 3 1 / 0 2; 5 3 1 / 0 2 4; a horde 4 3 2 / 5 0 1. The HP bars'
++  list says who stands there.
++- **Three a side's moves**: the list of a single battle, and button 7, "Shift".
++- **A move to forget** and the look at it after: 0 to 3 the old ones, 4 the new one; the look has one answer under the cursor.
++- **Which move an Ether is for**: 0 to 3.
++
++What can't be read of any of them is in the window as before, and so is a rotation battle's move list.
++
 +### The panel
 +
 +Every one of these screens has the same parts: finished `+0x24`, state (0: waits), layout, button manager, cursor (`-> +0x14`).
@@ -82046,7 +83056,7 @@ index 0000000..c354f9e
 +Compatibility: Any
 +MemorySize: 10MiB
 diff --git a/plugin/tests/Makefile b/plugin/tests/Makefile
-index 0f080de..9baca44 100644
+index 0f080de..fa6a068 100644
 --- a/plugin/tests/Makefile
 +++ b/plugin/tests/Makefile
 @@ -1394,3 +1394,34 @@ $(OUT)/save_report.inc: cut.py ../Sources/QuickSave.cpp
@@ -82057,7 +83067,7 @@ index 0f080de..9baca44 100644
 +# Pokemon Alpha Sapphire's build (SD_GEN6, docs/ALPHA-SAPPHIRE.md): `make -C tests gen6`. Not part of the Ultra Sun run:
 +# the shared screens are compiled with its switch, into objects of their own.
 +G6_SRCS := $(filter-out icon_service_stub.cpp lang_stub.cpp,$(sort $(UI_SRCS) $(SSTY_SRCS) $(BSTY_SRCS) $(PCSTY_SRCS) $(DSTY_SRCS) $(XSTY_SRCS) \
-+  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
++  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/MoveLearnStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
 +G6_OBJS := $(patsubst ../Sources/%.cpp,$(OUT)/gen6/%.o,$(G6_SRCS))
 +$(OUT)/gen6/%.o: ../Sources/%.cpp $(wildcard ../Includes/*.hpp ../Includes/Screens/*.hpp ../Includes/UI/*.hpp ../Includes/UI/Region*.inc)
 +	@mkdir -p $(dir $@)
@@ -82225,6 +83235,79 @@ index 0000000..c0517b5
 +        }
 +        SetSettings(had); Host::App(true, true);
 +    }
+diff --git a/plugin/tests/gen6_battle_cases.inc b/plugin/tests/gen6_battle_cases.inc
+new file mode 100644
+index 0000000..ffe27d7
+--- /dev/null
++++ b/plugin/tests/gen6_battle_cases.inc
+@@ -0,0 +1,67 @@
++        {   // The battle's last screens: whom a move is for, three a side's moves, a move to forget, which move an Ether is for.
++            namespace B = G::Battle; namespace Hud = Screens::Hud; using P = G::BattleSnap::Page; const Settings had2 = GetSettings();
++            const u32 app = 0x08070000, play = 0x08071000, bt = 0x08072000, cu = 0x08073000, wy = 0x08074000, tb = 0x08075000, br = 0x0807A000, mn = 0x08080000;
++            const auto appear = [&](u32 vt, u32 state, u32 layout, u32 buttons, u32 cursor, int places) {
++                zero(app, 0x120); zero(play, 0x80); zero(bt, 0x80); zero(cu, 0x80); zero(wy, 0x80); w32(app, base + vt); w32(app + layout, play); w32(play + 4, play + 0x40); w8(play + 0x45, 1); w32(app + buttons, bt); w32(app + cursor, cu);
++                w32(cu + 0xC, wy); w32(cu + 0x10, places); for (int i = 0; i < 0x30; i++) w8(wy + i, 0xFF); (void)state; };
++            const auto lists = [&] { const UI::Rect a = page.Area(); CHECK(a.x >= 0 && a.y >= 0 && a.Right() <= 400 && a.Bottom() <= 240 && (a.w < 360 || a.h < 200)); static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, a, 0); UI::Canvas cv(sf); cv.SetRecord(slot); page.Draw(cv, t); const auto &b = UI::Record::BlockForTest().slot[slot]; CHECK((b.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(b.data, b.data + b.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++            const auto says = [&](const std::vector<u8> &l, const std::string &what) { int n = 0; for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) n++; return n; };
++            const auto hitsOn = [&](int c) { int n = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) n += page.Tap(x, y) == c; return n; };
++            const auto fighterAt = [&](int i, u32 mon, int hp) { const u32 f = mn + 0x200 * i; zero(f, 0x180); w32(f, mon); w8(f + 0xE, 100); w8(f + 0x10, hp); w8(f + 0x18, 20 + i); return f; };
++            u32 six[6] = {}; CHECK(h.mem.Read(at.party, six, 24)); w32(scr + B::ScreensCommand, 0); w32(scr + B::ScreensMoves, 0);
++            zero(scr + B::BarList, 24); zero(br, 0x600); for (int i = 0; i < 6; i++) { w32(scr + B::BarList + 4 * i, br + 0x100 * i); w32(br + 0x100 * i + 0xC, fighterAt(i, six[i % 5], 40 + i)); }
++            // `means`: which button each place has, as a row of the game's table says; `from`: the other rows' places are left alone.
++            const auto row = [&](int kind, int attacker, int target, const std::vector<int> &means, const std::vector<std::array<int, 4>> &nav) {
++                const int buttons = kind == 1 ? 11 : 9; const u32 R = tb + (kind == 0 ? attacker * 0x1158 : kind == 1 ? attacker * 0x1518 : 0) + target * (kind == 1 ? 0x168 : 0x128); zero(R, 8 + 32 * buttons); w8(R, means[0]);
++                for (size_t i = 0; i < means.size(); i++) { w8(R + 1 + i, means[i]); if (means[i] < buttons - 1) w8(R + 8 + 24 * means[i], 1); } w8(R + 8 + 24 * (buttons - 1), 1);
++                for (int i = 0; i < buttons; i++) { w32(R + 8 + 24 * buttons + 8 * i, i); for (int d = 0; d < 4; d++) w8(R + 8 + 24 * buttons + 8 * i + 4 + d, i < (int)nav.size() ? nav[i][d] : buttons - 1); } };
++            const auto target = [&](int kind, int attacker, int what, int cursor) { appear(B::VtTarget[kind], 0xF4, 0xE4, 0xEC, 0xF0, kind == 1 ? 11 : 9); w8(app + 0xD6, attacker); w8(app + 0xD7, what); w8(cu + 0x14, cursor); w32(base + B::TargetPool[kind], tb); w8(scr + 0x78, kind == 2 ? 4 : kind + 1); w32(scr + B::ScreensTarget, app); };
++            // Nothing leads to "back" (that is B), and everything there is can be reached.
++            const auto ways2 = [&](const G::BattleSnap &s, u32 all) { u8 to[4 * G::BattleSnap::MostPlaces]; const int n = G::Directions(s, 0, to); CHECK(n == 4 * s.places); u32 seen = 1u << s.cursor; for (int k = 0; k < 12; k++) for (int i = 0; i < s.places; i++) for (int d = 0; d < 4; d++) { CHECK(to[4 * i + d] < s.places); if (seen >> i & 1) seen |= 1u << to[4 * i + d]; } CHECK(seen == all); };
++            for (int style = 1; style < 4; style++)
++            {
++                Settings st = had2; st.uiStyle = (UiStyle)style; SetSettings(st); Host::App(true, true); page.Leave(); t += 5000;
++                // Two a side, the left one of ours aims: both of theirs, or the partner.
++                row(0, 0, 0, { 0, 1, 10, 3, 8 }, { { 0, 8, 0, 1 }, { 1, 3, 0, 1 }, { 8, 8, 8, 8 }, { 1, 8, 3, 3 } }); target(0, 0, 0, 0); step(); t += 2000;
++                { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Target && s.aims == 4 && s.aim[0].button == 0 && s.aim[1].button == 1 && s.aim[2].button == 0xFF && s.aim[3].button == 3 && s.aim[0].fighter == mn + 0x600 && s.aim[1].fighter == mn + 0x200 && s.ways == wy && s.places == 9); ways2(s, 0xB); }
++                CHECK(page.Shown() && !page.Panel() && page.Bottom() == G::Window::Off && page.Describe().compare(0, 6, "target") == 0);
++                { const std::vector<u8> l = lists(); CHECK(says(l, "Marshy") == 1); DumpBars(style, "aim2", { l }); } CHECK(hitsOn(0) > 800 && hitsOn(1) > 800 && hitsOn(3) > 800 && hitsOn(2) == 0 && hitsOn(8) == 0);
++                w8(cu + 0x14, 1); step(); CHECK(page.Moving(t)); t += 1000; CHECK(!page.Moving(t) || UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Off);
++                // All of theirs at once: one button, every one of them lit and tappable.
++                row(0, 0, 4, { 5, 5, 10, 10, 8 }, {}); target(0, 0, 4, 5); step(); t += 1000; CHECK(hitsOn(5) > 1600 && hitsOn(0) == 0); ways2(G::ReadBattle(rd, scene), 1u << 5); lists();
++                // Chosen: gone, and no window.
++                w8(app + 0xF4, 1); step(); for (int i = 0; i < 20; i++) step(); CHECK(!page.Shown() && page.Bottom() == G::Window::Off);
++                // Something else in the table, or a cursor nowhere: the game's own, in the window.
++                target(0, 0, 0, 9); step(); CHECK(!page.Shown() && page.Bottom() == G::Window::Corner); target(0, 0, 0, 0); w32(base + B::TargetPool[0], 0); step(); CHECK(!page.Shown() && page.Bottom() == G::Window::Corner);
++                // Three a side: the middle one aims at any.
++                row(1, 1, 1, { 0, 1, 2, 3, 12, 5, 10 }, { { 0, 3, 0, 1 }, { 1, 10, 0, 2 }, { 2, 5, 1, 2 }, { 0, 10, 3, 5 }, { 10, 10, 10, 10 }, { 2, 10, 3, 5 } }); target(1, 1, 1, 0); step(); t += 2000;
++                { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Target && s.aims == 6 && s.aim[0].fighter == mn + 0xA00 && s.aim[2].fighter == mn + 0x200 && s.aim[3].fighter == mn && s.aim[4].button == 0xFF && s.places == 11); ways2(s, 0x2F); }
++                { const std::vector<u8> l = lists(); CHECK(says(l, "Marshy") == 2); DumpBars(style, "aim3", { l }); } for (int b : { 0, 1, 2, 3, 5 }) CHECK(hitsOn(b) > 500); CHECK(hitsOn(4) == 0);
++                // A horde: five of them on both rows, we in the middle of the second.
++                row(2, 0, 0, { 0, 1, 2, 3, 10, 5, 8 }, { { 0, 3, 0, 1 }, { 1, 8, 0, 2 }, { 2, 5, 1, 2 }, { 0, 8, 3, 5 }, { 8, 8, 8, 8 }, { 2, 8, 3, 5 } }); target(2, 0, 0, 5); step(); t += 2000;
++                { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Target && s.aim[0].fighter == mn + 0x800 && s.aim[4].fighter == mn && s.aim[5].fighter == mn + 0x200 && s.cursor == 5); ways2(s, 0x2F); } CHECK(hitsOn(5) > 500 && hitsOn(0) > 500); DumpBars(style, "aim5", { lists() });
++                w32(scr + B::ScreensTarget, 0); w8(scr + 0x78, 0); step(); for (int i = 0; i < 20; i++) step(); CHECK(!page.Shown());
++
++                // A new move for an old one: the list, then the question about the one chosen.
++                const u32 holder = 0x08076000; w32(holder, six[0]);
++                const auto forget = [&](u32 vt, int cursor) { appear(vt, 0xF0, 0xE0, 0xE8, 0xEC, 10); w32(app + 0xF4, holder); w8(app + 0xF8, 14); w8(app + 0xF9, 0); w8(cu + 0x14, cursor); w32(scr + B::ForgetNow, app); w32(scr + B::ForgetNow + 4, app); };
++                forget(B::VtForget, 0); step(); t += 2000; { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Forget && s.fresh == 14 && s.mon == six[0] && s.places == 10); ways2(s, 0x1F); }
++                CHECK(page.Shown() && !page.Panel() && page.Bottom() == G::Window::Off); { const std::vector<u8> l = lists(); CHECK(says(l, "Surf") >= 1 && says(l, "Marshy") == 1); DumpBars(style, "forget", { l }); } for (int i = 0; i < 5; i++) CHECK(hitsOn(i) > 400);
++                w8(cu + 0x14, 2); step(); t += 500; CHECK(page.Describe().compare(0, 6, "forget") == 0); forget(B::VtForgetAsk, 5); step(); t += 1000; CHECK(page.Shown() && hitsOn(5) > 400 && hitsOn(2) == 0); ways2(G::ReadBattle(rd, scene), 1u << 5); DumpBars(style, "forgetask", { lists() });
++                forget(B::VtForget, 4); step(); t += 1000; lists(); w32(scr + B::ForgetNow, 0); w32(scr + B::ForgetNow + 4, 0); step(); for (int i = 0; i < 20; i++) step(); CHECK(!page.Shown() && page.Bottom() == G::Window::Off);
++
++                // Three a side: the moves, and "Shift" over them for one at the edge.
++                const auto list3 = [&](bool shift) { appear(B::VtMovesTriple, 0x104, 0xF4, 0xFC, 0x100, 8); w8(app + 0xE3, 8); w32(bt + 0x10, bt + 0x40); w32(bt + 0x18, 1); w32(bt + 0x40, bt + 0x50); zero(bt + 0x50, 0x40); w32(bt + 0x54, 7); w8(bt + 0x85, shift); w8(scr + 0x78, 2); w32(scr + B::ScreensMoves, app); };
++                list3(true); step(); t += 2000; { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Moves && s.shift && s.places == 8 && s.count == 4 && s.ways == wy); u8 to[48]; CHECK(G::Directions(s, 0, to) == 32 && to[0] == 7 && to[4 * 3 + 1] == 7 && to[28] == 3 && to[29] == 0); }
++                CHECK(hitsOn(7) > 300 && hitsOn(0) > 300 && hitsOn(3) > 300); { const std::vector<u8> l = lists(); CHECK(says(l, "Shift") == 1); DumpBars(style, "shift", { l }); } w8(cu + 0x14, 7); step(); lists();
++                list3(false); step(); CHECK(hitsOn(7) == 0 && says(lists(), "Shift") == 0);
++                // A rotation battle's list is the game's own: in the window.
++                w32(app, base + B::VtMovesRotation); w8(scr + 0x78, 3); step(); CHECK(page.Bottom() == G::Window::Corner); w32(scr + B::ScreensMoves, 0); w8(scr + 0x78, 0); t += 900; step(); step(); CHECK(page.Bottom() == G::Window::Off);
++
++                // Which move an Ether is for.
++                appear(B::VtEther, 0xEC, 0xDC, 0xE4, 0xE8, 5); w32(app + 0xD4, me); w32(scr + B::BagNow, app); w32(scr + B::BagNow + 4, app); step(); t += 2000;
++                { const G::BattleSnap s = G::ReadBattle(rd, scene); CHECK(s.page == P::Ether && s.count == 4 && s.move[0].id == 57 && s.move[0].pp == 10 && s.places == 5); ways2(s, 0xF); } CHECK(page.Shown() && page.Bottom() == G::Window::Off); for (int i = 0; i < 4; i++) CHECK(hitsOn(i) > 300); { const std::vector<u8> l = lists(); CHECK(says(l, "Surf") == 1); DumpBars(style, "ether", { l }); }
++                w32(scr + B::BagNow, 0); w32(scr + B::BagNow + 4, 0); step(); for (int i = 0; i < 60; i++) step(); CHECK(!page.Shown());
++            }
++            SetSettings(had2); Host::App(true, true); page.Leave(); w32(scr + B::ScreensCommand, cmd); w32(scr + B::ScreensMoves, mov); step();
++        }
 diff --git a/plugin/tests/gen6_fixture.py b/plugin/tests/gen6_fixture.py
 new file mode 100644
 index 0000000..0adab83
@@ -82614,15 +83697,16 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..c157294
+index 0000000..e105489
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,975 @@
+@@ -0,0 +1,978 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
 +//   gen6_menu_test DIR     (DIR: gen6.img and gen6.romfs)
 +#include <algorithm>
++#include <array>
 +#include <random>
 +#include <cstdio>
 +#include <cstring>
@@ -83113,7 +84197,7 @@ index 0000000..c157294
 +        // that really lies that way (or nowhere), everything can be reached, and nothing that isn't there.
 +        const auto centre = [&](int c, int &cx, int &cy) { int n = 0; cx = cy = 0; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) if (page.Tap(x, y) == c) { cx += x; cy += y; n++; } if (n) { cx /= n; cy /= n; } return n != 0; };
 +        const auto directions = [&](int places, u8 last, bool wraps, bool nobag) {
-+            u8 to[28]; std::memset(to, 0xEE, sizeof(to));
++            u8 to[4 * G::BattleSnap::MostPlaces]; std::memset(to, 0xEE, sizeof(to));
 +            G::BattleSnap now2 = G::ReadBattle(rd, scene); now2.bagOff = nobag;
 +            const int n = G::Directions(now2, last, to); CHECK(n == (places == 4 && now2.page == G::BattleSnap::Page::Command ? 16 : 28));
 +            u32 seen = 1, todo = 1;
@@ -83156,11 +84240,11 @@ index 0000000..c157294
 +        { int hits = 0; for (int y = 0; y < 240; y += 2) for (int x = 0; x < 400; x += 2) hits += page.Tap(x, y) == 4; CHECK(hits >= 40); }
 +        directions(5, 2, true, false);
 +        w8(mov + 0xE5, 1); w8(cur + 0x54, 4); step(); CHECK(G::ReadBattle(rd, scene).megaOn && page.Moving(t) && draws() > 200);
-+        // A move is chosen: the turn, no window. In a double battle the target comes: the window.
++        // A move is chosen: the turn, no window; in a double battle neither, whom it is for is a page of ours (gen6_battle_cases.inc).
 +        w8(cur + 0x54, 1); step(); w8(mov + 0xE3, 1); w8(mov + 0x104, 1); for (int i = 0; i < 20; i++) step();
 +        CHECK(!page.Shown() && page.Bottom() == G::Window::Off);
 +        w8(mov + 0xE3, 8); w8(mov + 0x104, 0); w8(scr + 0x78, 1); step(); CHECK(page.Shown() && G::ReadBattle(rd, scene).foe == 0);
-+        w8(mov + 0xE3, 1); w8(mov + 0x104, 1); step(); CHECK(page.Bottom() == G::Window::Corner); w8(scr + 0x78, 0);
++        w8(mov + 0xE3, 1); w8(mov + 0x104, 1); step(); CHECK(page.Bottom() == G::Window::Off); for (int i = 0; i < 20; i++) step(); w8(scr + 0x78, 0);
 +        show(mov, lay + 0x30, false); w8(cmd + 0xFC, 7); w8(cmd + 0x120, 0); show(cmd, lay + 0x20, true); step(); CHECK(page.Shown() && page.Bottom() == G::Window::Off);
 +        // A screen of the party's or the Bag's that isn't known; and one that comes by itself after a faint; and a question.
 +        w8(cmd + 0xFC, 0); w8(cmd + 0x120, 1); for (int i = 0; i < 20; i++) step();
@@ -83177,6 +84261,8 @@ index 0000000..c157294
 +        // A move to forget.
 +        w32(scr + G::Battle::ForgetNow, 0x08061000); w32(scr + G::Battle::ForgetNow + 4, 0x08061000); step(); CHECK(page.Bottom() == G::Window::Centred); w32(scr + G::Battle::ForgetNow, 0); w32(scr + G::Battle::ForgetNow + 4, 0); t += 700; step(); step();
 +        CHECK(page.Bottom() == G::Window::Off);
++
++#include "gen6_battle_cases.inc"
 +
 +        // --- The panel: a little game behind it that does what the real screens do: they come in, wait, take a cursor and an A
 +        // or B, go, and say no. Everything the page does goes through it.
@@ -83929,7 +85015,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..a0a9f2c
+index 0000000..ec622e6
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -83953,8 +85039,8 @@ index 0000000..a0a9f2c
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.9.2", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.7.2", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.10.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.8.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
@@ -84121,7 +85207,7 @@ index 0000000..2d64a6b
 +    c.drawPath(p,F(col or C('#ffffff')))
 diff --git a/tools/region-art/looks.py b/tools/region-art/looks.py
 new file mode 100644
-index 0000000..a8ce0a3
+index 0000000..6750642
 --- /dev/null
 +++ b/tools/region-art/looks.py
 @@ -0,0 +1,222 @@
@@ -84326,7 +85412,7 @@ index 0000000..a8ce0a3
 +    def draw(fn,ss=3):
 +        s,c=canvas(w*ss,h*ss); c.clear(0); c.scale(ss,ss); fn(c); im=s.makeImageSnapshot(); return im if ss==1 else im.resize(w,h,skia.SamplingOptions(skia.FilterMode.kLinear,skia.MipmapMode.kLinear))
 +    if n in('x_panel_820x860','b_panel','c_panel','d_panel_list','p_dock_660x984','s_panel_1144x984','bl_panel'): return panel(t,n)
-+    if n in('b_card','p_card_720x800','d_card_name_low','bl_popup_2','bl_popup_3') or n.startswith('p_menu_'): return panel(t,n,.8,9,2)
++    if n in('b_card','p_card_720x800','d_card_name_low','bl_popup_2','bl_popup_3','bl_confirm') or n.startswith('p_menu_'): return panel(t,n,.8,9,2)
 +    if n=='bl_level': return card(t,n)
 +    if n=='bl_talk_box': return panel(t,n,.55,8,2)
 +    if n.startswith('bl_talk_list_'): return sheet(t,n)
