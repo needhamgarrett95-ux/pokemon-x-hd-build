@@ -3,24 +3,27 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.13.0, a test build. Branch only: no release, nothing posted.** On top of the HD map build:
+**This is 0.14.0, a test build. Branch only: no release, nothing posted.** On top of the start screen build:
 
-- **Our own start screen.** Alpha Sapphire opens as **Project Delta**, Pokemon X as **Project Helix**: painted sky, moving logo and emblem, glints, a pulsing PRESS START. It covers the game's opening and title and goes on to the HD Continue screen.
-- **Map fix:** the old top screen no longer flashes in the frame while the HD map opens.
-- "STARTING" shows while the game loads. The app's own first moment before the mod loads stays as it is.
-- **New names everywhere:** the kit, the action, the download and the mod are called Project Delta and Project Helix. Inside it is the same mod, so it takes the old one's place and keeps its settings. The log is still `stars-x.log`.
+- **The region map redrawn in HD:** land, roads, sea lanes, towns, the pointer, your own pin and the zoom button. Roads follow the region's real routes. It follows the game live: what you have visited, the pointer and the zoom.
+- **Alpha Sapphire:** the buttons under the map (Places, Pokemon, Trainers, Bases, Berries, back) are HD too. The lists behind them are still the game's own.
+- **Pokemon X:** the thin bar under the map is still the game's own.
+- **Quick splash instead of the intro:** name and emblem for a moment, while the mod skips the game's intro behind it.
+- **Title:** the game's own animated logo, live from your copy, with our sky and project name round it. No logo is in this kit.
+- **Lighter start:** the start screen draws far less often and uses smaller pictures.
 
-**Bart:** push this kit to a new branch called `test-0.13.0`, not to main. New files: `Gen6Title.hpp`, `Gen6Title.cpp` (already in the Makefile lists) and new pictures, all inside the patch.
+**Bart:** push this kit to a new branch called `test-0.14.0`, not to main. New: `Gen6MapArt.inc` and new pictures, all inside the patch.
 
-All tests pass on a computer, also in other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
+All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. Start the game: the new screen comes up, then PRESS START.
-2. START goes to Continue. B there goes back to the new screen.
-3. Close and start again, and this time tap the picture instead.
-4. Load the save, X menu, Map, a few times: no old screen in the frame while it opens.
+1. Start the game: splash, then the title with the game's logo in the middle. A screenshot of the title, please, so the logo can be framed exactly.
+2. Leave the title standing for two minutes, then START: it goes to Continue.
+3. X menu, Map: move the pointer about, zoom in and out with Y, press B.
+4. Alpha Sapphire: tap each button under the map, then back to Places.
+5. Fly somewhere.
 
-If the old title shows, or it doesn't go on: a screenshot and `stars-x.log`, please.
+If the logo is missing, our own painted title shows in its place. Anything odd: a screenshot and `stars-x.log`, please.
 
 ## Muse: build it
 
