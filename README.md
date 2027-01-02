@@ -10,9 +10,17 @@ The HD menu system, assets and plugin framework are theirs (GPL-3.0). This is a 
 
 Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your own legally dumped game — no game files included.
 
+
+## ⚠️ iPhone / iPad only right now
+
+**Sorry to everyone who tried this on PC, Mac or Android and it did not work. That is on us for not saying it clearly.**
+
+Right now this only installs on **iPhone / iPad** in the Stars Emulator TestFlight app, using the `.starsmod` file. That file will not install on PC.
+
+Windows / Mac / Android support is being worked on. This page will be updated when it is tested and ready.
+
 ## Download
 
-> **Platforms:** iPhone / iPad only right now (Stars Emulator TestFlight, `.starsmod`). Windows / Mac / Android support is being worked on, not ready yet. The `.starsmod` file will not install on PC.
 
 Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
 
