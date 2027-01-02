@@ -595,10 +595,10 @@ index 0000000..8712cce
 +}
 diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
 new file mode 100644
-index 0000000..bedfc7e
+index 0000000..3107179
 --- /dev/null
 +++ b/plugin/Includes/Gen6Dock.hpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +#pragma once
 +
 +// The field panel: a gem at the top left while the player walks. A tap opens the party's HP, live, with three signs that go
@@ -640,6 +640,9 @@ index 0000000..bedfc7e
 +        // A finger on the picture, in screen pixels. Gem turns the panel; the others are for the caller.
 +        Hit Tap(int x, int y, u64 now);
 +
++        // Its corner of the 400 x 240 picture. Never as large as 360 x 200: the app takes such a layer for a menu and puts an
++        // almost black sheet over the game behind it (UI/SplitLayer.hpp; seen on the phone, 1 Jan 2027).
++        static UI::Rect Area(void) { return UI::Rect{ 0, 0, 160, 180 }; }
 +        u32 Version(void) const { return m_version; }
 +        bool Moving(u64 now) const { return m_shown && m_turnAt != 0 && now < m_turnAt + 400; }
 +        void Draw(UI::Canvas &canvas, u64 now) const;
@@ -1458,7 +1461,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..4bf6be8 100644
+index 2fd9395..0f9cbae 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1472,11 +1475,11 @@ index 2fd9395..4bf6be8 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.6.0
++SAPPHIRE_VERSION ?= 0.6.1
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.4.0
++SAPPHIRE_VERSION ?= 0.4.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -3863,7 +3866,7 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..ea42b55
+index 0000000..b8b44c9
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
 @@ -0,0 +1,1189 @@
@@ -4325,7 +4328,7 @@ index 0000000..ea42b55
 +            const u64 now = osGetTime();
 +            const bool battle = s_battle.Shown();
 +            const bool dock = !battle && !s_menu->Shown() && s_dock.Shown();
-+            const UI::Rect area = battle ? s_battle.Area() : dock ? UI::Rect{ 0, 0, 400, 240 } : s_menu->Area();
++            const UI::Rect area = battle ? s_battle.Area() : dock ? G::Dock::Area() : s_menu->Area();
 +            const u32 version = battle ? (s_battle.Version() & 0x3FFFFFFFu) | 0x80000000u : dock ? (s_dock.Version() & 0x3FFFFFFFu) | 0x40000000u : s_menu->Version() & 0x3FFFFFFFu;
 +            bool redraw = s_drawnVersion != version || (battle ? s_battle.Moving(now) : dock ? s_dock.Moving(now) : s_menu->Moving(now)) || styled != s_styled;
 +            if (fresh || !s_layer.Matches(fb) || area.x != s_area.x || area.y != s_area.y || area.w != s_area.w || area.h != s_area.h || styled != s_styled)
@@ -74424,10 +74427,10 @@ index 0000000..4df5f0c
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..c2972ca
+index 0000000..0fb28b7
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,852 @@
+@@ -0,0 +1,853 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -74644,15 +74647,16 @@ index 0000000..c2972ca
 +        G::Dock dock; G::Pictures none; dock.Setup(look, &h.text, none);
 +        using D = G::Dock; u64 t = 1000;
 +        const auto frames = [&](bool free, int n) { while (n--) { t += 16; dock.Step(free, t); } };
-+        const auto lists = [&] { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, UI::Rect{ 0, 0, 400, 240 }, 0); UI::Canvas cv(sf); cv.SetRecord(slot); dock.Draw(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++        const auto lists = [&] { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, D::Area(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); dock.Draw(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
 +        const auto says = [&](const std::string &what) { const std::vector<u8> l = lists(); for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
++        CHECK(D::Area().w < 360 && D::Area().h < 200);      // or the app darkens the game behind it
 +        frames(true, 10); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); frames(true, 20); CHECK(dock.Shown() && !dock.Open());
 +        CHECK(!says("151/173") && dock.Tap(200, 120, t) == D::Hit::None && dock.Tap(40, 90, t) == D::Hit::None && !dock.Open());
 +        CHECK(dock.Tap(16, 42, t) == D::Hit::Gem && dock.Open() && dock.Moving(t) && dock.Team().size() == 6); t += 2000;
 +        CHECK(!dock.Moving(t) && dock.Team()[0].name == "Marshy" && dock.Team()[0].hp == 151 && dock.Team()[3].hp == 0 && dock.Team()[5].egg);
 +        CHECK(says("Marshy") && says("151/173") && says("62/131") && says("0/124") && says("PSN") && says("Egg") && says("Map"));
 +        // Every finger: the three signs, the team for the Party, the gem, nothing in the middle of the picture.
-+        { int hits[5] = {}; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) { D copy = dock; const D::Hit hit = copy.Tap(x, y, t); hits[(int)hit]++; CHECK(hit == D::Hit::None || x < 92); }
++        { int hits[5] = {}; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) { D copy = dock; const D::Hit hit = copy.Tap(x, y, t); hits[(int)hit]++; CHECK(hit == D::Hit::None || (x < 92 && y < D::Area().Bottom() - 2)); }
 +          CHECK(hits[(int)D::Hit::Gem] > 300 && hits[(int)D::Hit::Bag] > 400 && hits[(int)D::Hit::Map] > 400 && hits[(int)D::Hit::Party] > 4000); }
 +        // Nothing is read while it is closed or something else is up; a read that fails keeps what it had.
 +        u32 was = dock.Version(); frames(true, 200); CHECK(dock.Version() == was);
@@ -75282,7 +75286,7 @@ index 0000000..c2972ca
 +}
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..fc2cf64
+index 0000000..ecb9721
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -75306,8 +75310,8 @@ index 0000000..fc2cf64
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.6.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.4.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.6.1", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.4.1", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

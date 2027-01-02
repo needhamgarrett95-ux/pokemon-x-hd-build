@@ -3,15 +3,15 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.4.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it (theme Prism Gold, EV / IV viewer, easier taps) and adds one thing:
+**This is 0.4.1, a test build. Branch only: no release, nothing posted.** One fix over the field panel build:
 
-- **Field panel**: a gem at the top left while you walk. Tap it: the party's HP, live, and three buttons that go straight to Pokemon, Bag and Map. B goes straight back to the game. Options, Display, **Field Panel**: Off, Gem, or Open from the start.
+- **The dark screen is gone.** The panel's layer covered the whole picture, and the Stars app puts an almost black sheet behind any layer that large (360 x 200 or more), because it takes it for a menu. The layer now covers only its corner at the top left. Nothing else changed: same gem, same HP, same buttons.
 
-**Bart: test the build before this one first.** Push this kit to a new branch called `test-0.4.0`, not to main. If this one misbehaves, the one before is the way back.
+**Bart:** push this kit to a new branch called `test-0.4.1`, not to main. It takes the place of the field panel build before it.
 
-All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
+All tests pass on a computer, with a new one that fails if the layer ever gets that large again. **This fix has not run on a phone yet.**
 
-**Garrett's test, save copied first:** walk around, tap the gem, look at the HP. Tap Pokemon, then B. Tap Bag, then B. Tap Map, then B: you should be walking again each time. Then talk to somebody and take one wild battle: the gem must be gone in the battle and come back after it. If a button does nothing or you can't walk, send `stars-x.log`.
+**Garrett's test, save copied first:** walk around: the picture must be as bright as always, with the gem there, and with the panel open. Then X and B, one wild battle, and talk to somebody: still bright each time.
 
 ## Muse: build it
 
