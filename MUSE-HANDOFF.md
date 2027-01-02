@@ -3,17 +3,26 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.5.1, a test build. Branch only: no release, nothing posted.** One fix over the text box build:
+**This is 0.6.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, the fix for the double text boxes too, and adds:
 
-- **The game's old text box no longer shows behind the HD one**, with its tail and its red arrow. The same for the old Yes / No list.
+- **Battle text in HD**: everything the battle says, at the battle's own speed. While the buttons are up, "What will ... do?" stands small at their left.
+- **The level-up card in HD**: who grew, the old numbers with what they gain, then the new ones.
+- Both follow Options, Display, **Text Boxes**: HD, or Game for the game's own.
 
-**Bart:** push this kit to a new branch called `test-0.5.1`, not to main. It takes the place of the text box build before it.
+**Bart:** push this kit to a new branch called `test-0.6.0`, not to main.
 
-All tests pass on a computer, and the games' own draw code, run in an emulator, skips the hidden boxes. **Not run on a phone yet.**
+All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
-**Garrett's test, save copied first:** talk to somebody, talk to the nurse and answer once, read a sign. One box each time, and the gem back after it. Then Options, Display, Text Boxes, Game: the old box is back alone. Set it to HD again.
+**Garrett's test, save copied first:**
+1. Talk to somebody and to the nurse: one box each time, not two.
+2. A wild battle: every message once, in HD, none of the old ones behind it.
+3. Win until somebody levels up: the card with the gains, A, the new numbers, A.
+4. A trainer battle: what they say before and after it, and "Will you switch?".
+5. After it you can walk, and the gem is back.
 
-Still the game's own: battle text and the level-up stats, and the PC in the Pokemon Center. They come next.
+If something is missing, stuck or there twice: L + R brings the game's own battle screen for that battle. Then send a screenshot and `stars-x.log`.
+
+Still the game's own: the HP and EXP bars, and the PC in the Pokemon Center. They come next.
 
 ## Muse: build it
 
