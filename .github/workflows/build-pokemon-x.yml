@@ -1,4 +1,4 @@
-name: Build Pokemon X HD menus
+name: Build Project Helix
 
 on:
   push:
@@ -89,7 +89,7 @@ jobs:
       - name: Package
         run: |
           mkdir src && tar xzf patched-source.tar.gz -C src
-          python3 src/tools/package-sapphire.py stars-x.3gx out/1-Stars/stars-x.starsmod
+          python3 src/tools/package-sapphire.py stars-x.3gx out/1-Stars/project-helix.starsmod
           manic=out/2-Manic-backup/luma/plugins/0004000000055D00
           mkdir -p "$manic"
           cp stars-x.3gx "$manic/"
@@ -98,6 +98,6 @@ jobs:
           find out -type f -exec ls -l {} +
       - uses: actions/upload-artifact@v4
         with:
-          name: PokemonX-HD
+          name: Project-Helix
           path: out
           if-no-files-found: error

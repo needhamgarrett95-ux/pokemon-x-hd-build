@@ -1,4 +1,4 @@
-# Pokemon X HD menus 
+# Project Helix: Pokemon X in HD
 
 ## Credits
 

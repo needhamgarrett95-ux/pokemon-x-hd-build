@@ -1,24 +1,26 @@
-# Pokemon X HD menus: build handoff
+# Project Helix (Pokemon X HD): build handoff
 
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.12.0, a test build. Branch only: no release, nothing posted.** New on top of the save screen:
+**This is 0.13.0, a test build. Branch only: no release, nothing posted.** On top of the HD map build:
 
-- **HD map.** The X menu's Map, and the map that opens for Fly: the game's live map at the right in an HD frame, and the place's name, what is there and the line about it in HD beside it.
-- Moving the cursor, tapping, zooming and flying are the game's own, so everything on the map works as before.
-- Alpha Sapphire's extra lists on the map (Pokemon, Trainers, Secret Bases, Berries) still open in the large window, old look. They are next, with flying straight from our menus.
+- **Our own start screen.** Alpha Sapphire opens as **Project Delta**, Pokemon X as **Project Helix**: painted sky, moving logo and emblem, glints, a pulsing PRESS START. It covers the game's opening and title and goes on to the HD Continue screen.
+- **Map fix:** the old top screen no longer flashes in the frame while the HD map opens.
+- "STARTING" shows while the game loads. The app's own first moment before the mod loads stays as it is.
+- **New names everywhere:** the kit, the action, the download and the mod are called Project Delta and Project Helix. Inside it is the same mod, so it takes the old one's place and keeps its settings. The log is still `stars-x.log`.
 
-**Bart:** push this kit to a new branch called `test-0.12.0`, not to main. New files: `Gen6Map.hpp`, `Gen6Map.cpp` (already in the Makefile lists).
+**Bart:** push this kit to a new branch called `test-0.13.0`, not to main. New files: `Gen6Title.hpp`, `Gen6Title.cpp` (already in the Makefile lists) and new pictures, all inside the patch.
 
 All tests pass on a computer, also in other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. X menu, Map: move around, tap a few towns. Name and lines change along. B goes back.
-2. Fly: X menu, Pokemon, START for the game's party screen, pick the one with Fly. Choose a town and land there.
-3. Alpha Sapphire only: open one of the map's lists and come back.
+1. Start the game: the new screen comes up, then PRESS START.
+2. START goes to Continue. B there goes back to the new screen.
+3. Close and start again, and this time tap the picture instead.
+4. Load the save, X menu, Map, a few times: no old screen in the frame while it opens.
 
-If the old look shows: a screenshot and `stars-x.log`, please.
+If the old title shows, or it doesn't go on: a screenshot and `stars-x.log`, please.
 
 ## Muse: build it
 
@@ -27,9 +29,9 @@ commit, push, and go on with step 3.
 
 1. Make a **new private repo**, for example `pokemon-x-hd`. Don't put this in the Alpha Sapphire repo.
 2. Put everything from this kit in it, including the hidden `.github` folder. Commit and push.
-3. "Build Pokemon X HD menus" starts by itself in **Actions**. When it is green, download the
-   artifact **PokemonX-HD**. Ignore `patched-source` and `plugin-only`.
-4. Give Garrett the file `1-Stars/stars-x.starsmod`.
+3. "Build Project Helix" starts by itself in **Actions**. When it is green, download the
+   artifact **Project-Helix**. Ignore `patched-source` and `plugin-only`.
+4. Give Garrett the file `1-Stars/project-helix.starsmod`.
 
 If "Install libctrpf and 3gxtool" fails, that package server was down: re-run the failed job.
 For any other red step, send Opus the last 40 lines of that step.
@@ -46,10 +48,10 @@ installed the menus stay off, and nothing else happens.
 
 1. If you have an X save already, **copy it first** and keep the copy outside the app.
 2. Add your own copy of Pokemon X to Stars and start it once without the mod, to see that it runs.
-3. Save `stars-x.starsmod` to the Files app. In Stars: **Mods**, **+**, pick the file, turn it on.
+3. Save `project-helix.starsmod` to the Files app. In Stars: **Mods**, **+**, pick the file, turn it on.
 4. Start the game.
 
-Coming from 0.1.0: pick the new `stars-x.starsmod` the same way. Don't delete the game or its save.
+Coming from 0.1.0: pick the new `project-helix.starsmod` the same way. Don't delete the game or its save.
 
 **Saving in Lumiose City.** Garrett's copy is almost certainly the first version of Pokemon X, which has a bug of
 its own: a save made on Lumiose City's North or South Boulevard can hang while it loads. With 0.2.1 turned
