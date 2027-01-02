@@ -2641,7 +2641,7 @@ index 29d5f8f..393390c 100644
  { "t_mon_dark", 592, 160, -3, -3, 598, 170 },
  { "t_mon_dragon", 592, 160, -3, -3, 598, 170 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..c644534 100644
+index 2fd9395..f78fee5 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2655,11 +2655,11 @@ index 2fd9395..c644534 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.16.4
++SAPPHIRE_VERSION ?= 0.16.5
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.14.4
++SAPPHIRE_VERSION ?= 0.14.5
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -6118,10 +6118,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..3d870ae
+index 0000000..b0bb94f
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2052 @@
+@@ -0,0 +1,2059 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -8050,14 +8050,12 @@ index 0000000..3d870ae
 +    static const OneScreen::GameInfo *s_game = nullptr;
 +
 +    // The framework would wait five seconds before main: the game's opening has begun by then. What it may not do so early waits there.
-+    template <class T> static auto Soon(T &settings, int) -> decltype(settings.WaitTimeToBoot = Seconds(0.f), void()) { settings.WaitTimeToBoot = Seconds(0.f); }
++    template <class T> static auto Soon(T &settings, int) -> decltype(settings.WaitTimeToBoot = Seconds(0.5f), void()) { settings.WaitTimeToBoot = Seconds(0.5f); }
 +    template <class T> static void Soon(T &, long) {}
 +    void PatchProcess(FwkSettings &settings) 
 +    {
 +        s_game = OneScreen::DetectGame();
 +        Soon(settings, 0);
-+        // The app looks for this about once a second: the sooner it is there, the sooner our sky.
-+        if (s_game != nullptr) OneScreen::UI::Record::Init();
 +    }
 +    void OnProcessExit(void) {}
 +
@@ -8076,6 +8074,15 @@ index 0000000..3d870ae
 +            WriteLog(true);
 +            PlainWindow();
 +            return 0;
++        }
++        // Hands off while the game sets itself up (its heaps, its services): with no wait at all it stopped there, both of them
++        // (0.16.4, 0.14.4). Its manager is made after that, and well before its opening film. Not there: the framework's old five seconds.
++        {
++            u32 manager = 0;
++            const u64 from = osGetTime();
++            while (osGetTime() < from + 4500 && (!Process::Read32(G::Addr::GameManager, manager) || manager == 0)) svcSleepThread(20 * 1000000LL);
++            if (manager != 0) svcSleepThread(100 * 1000000LL);
++            Log(Utils::Format("start: the game's manager %s after %lu ms", manager != 0 ? "there" : "not there", (u32)(osGetTime() - from)));
 +        }
 +        std::string report;
 +        const bool system = VerifyHooks(*s_game, report);
@@ -219722,10 +219729,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..37449ad
+index 0000000..7ebb036
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,322 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -219869,7 +219876,8 @@ index 0000000..37449ad
 +The game's own title (`TitleProc`, `TitleAt`) is never shown; "Press Start" comes when it takes START. A module in memory has "FIXD" at `+0x80`, not the
 +file's "CRO0".
 +
-+CTRPF waits `FwkSettings::WaitTimeToBoot` (5 s by default) before `main`, by when the film has begun. `PatchProcess` sets none, and announces the record block. `main` then
++CTRPF waits `FwkSettings::WaitTimeToBoot` (5 s by default) before `main`, by when the film has begun. `PatchProcess` sets half a second, and `main` touches nothing
++of the game until its manager (`Addr::GameManager`) is there. Never none: 0.16.4 / 0.14.4 did, and both games stopped with a PANIC while they set themselves up. `main` then
 +starts only what the sky needs (settings, the record block, the pad hook, the thread) and holds the rest back until the game runs its first screen, or until
 +those five seconds are over. The system's font isn't asked for before that either.
 +
@@ -222643,7 +222651,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..f277416
+index 0000000..4b6afb8
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -222667,8 +222675,8 @@ index 0000000..f277416
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.4", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.4", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.5", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.5", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
