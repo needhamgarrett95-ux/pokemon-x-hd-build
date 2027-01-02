@@ -416,16 +416,18 @@ index 0000000..28b55c3
 +}
 diff --git a/plugin/Includes/Gen6Bars.hpp b/plugin/Includes/Gen6Bars.hpp
 new file mode 100644
-index 0000000..25e44c8
+index 0000000..598e1ca
 --- /dev/null
 +++ b/plugin/Includes/Gen6Bars.hpp
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,126 @@
 +#pragma once
 +
 +// A battle's HP bars in HD: name, level, HP, EXP, what ails or strengthens it, and the Poke Balls of both parties, with Ultra
 +// Sun's plates (Screens/BattleHud.hpp). The game's own run on, hidden: it says which are there, and how far HP and EXP have
-+// got on their way. Single and double battles; the others keep the game's. Docs: ALPHA-SAPPHIRE.md, "HP bars".
++// got on their way. Three or five of a side are smaller and share a picture. Docs: ALPHA-SAPPHIRE.md, "HP bars".
 +// Pure, as Gen6Battle.hpp: tests/gen6_bars_cases.inc runs it on made-up memory.
++
++#include <algorithm>
 +
 +#include "Gen6.hpp"
 +#include "Gen6Battle.hpp"
@@ -436,10 +438,11 @@ index 0000000..25e44c8
 +{
 +namespace Gen6
 +{
-+    // btl::BtlvGaugeBase / BtlvGaugeSelf, the same in both games: six places on the battle's screens, ours even, theirs odd.
++    // btl::BtlvGaugeBase / BtlvGaugeSelf, the same in both games: six places on the battle's screens, ours even, theirs odd
++    // (a horde: the first ours, the rest theirs).
 +    namespace BarAt
 +    {
-+        static const u32 Fighter = 0x0C, Hidden = 0x34, Hp = 0x3C, Exp = 0x54;
++        static const u32 Fighter = 0x0C, Hidden = 0x34, Hp = 0x3C, HpTo = 0x40, HpFrames = 0x48, HpMoves = 0x50, Exp = 0x54, ExpTo = 0x58, ExpMoves = 0x64;
 +        // btl::BtlvUiGauge, whose picture the bars are parts of; a fighter: the one it passes for, its marks.
 +        static const u32 Picture = 0x14, Guise = 0x04, Flags = 0x1B, Stages = 0x104;
 +    }
@@ -452,23 +455,49 @@ index 0000000..25e44c8
 +        u8 level = 0, status = 0;
 +        std::int8_t stages[7] = {};
 +        int exp = -1;               // 0 to 1000, -1: not on this one
++        u16 hpTo = 0;               // where they are going, and the game's frames (30 a second) until there; 0: they stand
++        int expTo = -1;
++        u8 hpLeft = 0, expLeft = 0;
 +        bool operator==(const BarSeen &o) const;
 +    };
 +    struct BarsSeen
 +    {
 +        bool known = false;         // a battle whose bars these are
 +        u32 layout = 0;             // the work behind the game's picture of them all
-+        bool two = false, wild = true;
-+        BarSeen bar[4];             // 0, 2 ours; 1, 3 theirs
++        u8 mode = 0;                // BattleSnap's: 0 single, 1 double, 2 triple, 3 rotation, 4 horde
++        bool wild = true;
++        static const int Most = 6;
++        BarSeen bar[Most];
++        bool roll[2] = {};          // ours, theirs: the Poke Balls that roll in as a battle opens
++        bool Theirs(int i) const { return mode == 4 ? i > 0 : (i & 1) != 0; }
++        int Row(int i) const { return mode == 4 ? std::max(0, i - 1) : i >> 1; }
 +        struct Ball { u32 mon = 0; u16 hp = 0, max = 0; u8 status = 0; } own[6], foe[6];
 +        u8 ownCount = 0, foeCount = 0;
-+        bool Any(void) const { return bar[0].shown || bar[1].shown || bar[2].shown || bar[3].shown; }
++        bool Any(void) const { for (const BarSeen &b : bar) if (b.shown) return true; return false; }
 +    };
 +    bool ReadBars(const MemRead &read, const BattleSnap &battle, BarsSeen &out);
++    // The work behind the game's picture of them, 0: not there.
++    u32 BarsLayout(const MemRead &read, u32 base, u32 screens);
++
++    // A number on its way: even steps in time between the game's, which are few and whole.
++    class Glide
++    {
++    public:
++        void Set(float v) { m_from = m_to = v; m_start = m_end = 0; }
++        void To(float v, float seconds, u64 now) { m_from = At(now); m_to = v; m_start = now; m_end = now + (u64)(seconds * 1000.f); }
++        float At(u64 now) const { return now >= m_end ? m_to : now <= m_start ? m_from : m_from + (m_to - m_from) * (float)(now - m_start) / (float)(m_end - m_start); }
++        bool Moving(u64 now) const { return now < m_end && m_from != m_to; }
++        float Goal(void) const { return m_to; }
++    private:
++        float m_from = 0.f, m_to = 0.f;
++        u64 m_start = 0, m_end = 0;
++    };
 +
 +    class Bars
 +    {
 +    public:
++        // The pictures: one for each bar of a single or double battle (as their places go: 0, 2 ours), else 0 all of ours, 1 all
++        // of theirs. As the Poke Balls roll in: 0 and 1, the balls alone.
 +        static const int Count = 4;
 +        void Setup(const MemRead &read, const Library *text, const Pictures &pictures = Pictures()) { m_read = read; m_text = text; m_pic = pictures; }
 +        // Once a frame. `choosing`: FIGHT and the others are up (the Poke Balls show then); `covered`: the party or the Bag
@@ -476,42 +505,53 @@ index 0000000..25e44c8
 +        void Step(const BarsSeen &seen, u64 now, bool choosing, bool covered, bool card);
 +        void Leave(void);
 +        bool Any(void) const { return Shown(0) || Shown(1) || Shown(2) || Shown(3); }
-+        bool Shown(int i) const { return m_seen.bar[i].shown && !(i == 1 && m_covered) && !(i == 3 && (m_covered || m_card)); }
-+        u32 Version(int i) const { return m_version[i]; }
-+        bool Moving(int i, u64 now) const;
-+        UI::Rect Area(int i) const;
-+        void Draw(int i, UI::Canvas &canvas, u64 now) const;
++        bool Shown(int piece) const;
++        u32 Version(int piece) const { return m_version[piece]; }
++        bool Moving(int piece, u64 now) const;
++        UI::Rect Area(int piece) const;
++        // What is left of it on the screen, made smaller (Small): for tests.
++        UI::Rect Seen(int piece) const;
++        void Draw(int piece, UI::Canvas &canvas, u64 now) const;
 +        // Ours stand this much higher than Ultra Sun's (1080p px): these games' text box has the bottom edge.
 +        static constexpr float Lift = 234.f;
-+        const Screens::Hud::HpPlate &Plate(int i) const { return m_plate[i]; }
++        const Screens::Hud::HpPlate &Plate(int bar) const { return m_plate[bar]; }
++        float Hp(int bar, u64 now) const { return m_hp[bar].At(now); }
++        float Exp(int bar, u64 now) const { return m_exp[bar].At(now); }
 +
 +    private:
 +        void Name(int i);
 +        void Touch(void) { for (u32 &v : m_version) v++; }
 +        bool OwnBalls(void) const;
-+        bool FoeBalls(void) const { return m_choosing && !m_seen.wild && m_seen.foeCount > 0; }
++        bool FoeBalls(void) const { return m_seen.foeCount > 0 && (Rolling() ? m_seen.roll[1] : m_choosing && !m_seen.wild); }
++        bool Rolling(void) const { return (m_seen.roll[0] || m_seen.roll[1]) && !m_seen.Any(); }
++        int Rows(bool foe) const;       // in one picture; 1: a single battle's bar
++        int Piece(int bar) const { return m_seen.mode <= 1 ? std::min(bar, 3) : m_seen.Theirs(bar) ? 1 : 0; }
++        float Small(bool foe) const;
++        int Balls(bool foe, Screens::Hud::Ball rail[6], Screens::Hud::PartyGem gems[6]) const;
 +        MemRead m_read;
 +        const Library *m_text = nullptr;
 +        Pictures m_pic;
 +        BarsSeen m_seen;
-+        Screens::Hud::HpPlate m_plate[4];
-+        u32 m_named[4] = {};
-+        u16 m_icon[4] = {}, m_ballIcon[6] = {};
++        static const int Most = BarsSeen::Most;
++        Screens::Hud::HpPlate m_plate[Most];
++        u32 m_named[Most] = {};
++        u16 m_icon[Most] = {}, m_ballIcon[6] = {};
 +        u32 m_ballMon[6] = {};
-+        bool m_egg[6] = {}, m_iconIn[10] = {};
++        bool m_egg[6] = {}, m_iconIn[Most + 6] = {};
 +        bool m_choosing = false, m_covered = false, m_card = false, m_entered = false;
-+        u64 m_inAt = 0, m_upAt[4] = {};
-+        u32 m_version[4] = { 1, 1, 1, 1 };
++        Glide m_hp[Most], m_exp[Most];
++        u64 m_inAt = 0, m_upAt[Most] = {}, m_rollAt[2] = {};
++        u32 m_version[Count] = { 1, 1, 1, 1 };
 +        int m_style = -1;
 +    };
 +}
 +}
 diff --git a/plugin/Includes/Gen6Battle.hpp b/plugin/Includes/Gen6Battle.hpp
 new file mode 100644
-index 0000000..6eb61de
+index 0000000..3585f35
 --- /dev/null
 +++ b/plugin/Includes/Gen6Battle.hpp
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,200 @@
 +#pragma once
 +
 +// The HD battle buttons over Alpha Sapphire's own battle (docs/ALPHA-SAPPHIRE.md): FIGHT / BAG / POKEMON / RUN and the
@@ -550,6 +590,11 @@ index 0000000..6eb61de
 +        // of the step it took last (behind a word of its code), and the two that go with the card's second page.
 +        // The HP bars: their picture's owner (btl::BtlvUiGauge), the list of the six, the two kinds (one of ours alone has EXP).
 +        static const u32 Gauge = 0x288, VtGauge = 0xE517C, BarList = 0x8E4, VtBar = 0xE52F0, VtBarOwn = 0xE5324;
++        // Its two rows of Poke Balls, ours and theirs: where each is, where it slides to; a word of its code leads to the table of
++        // those places (out of sight, in view).
++        static const u32 RowAt[2] = { 0x130, 0x138 }, RowTo[2] = { 0x110, 0x118 }, RowPool = 0x29450, RowOut[2] = { 0xA8, 0xC0 }, RowIn[2] = { 0xB0, 0xC8 };
++        // The bars of a side slide in together, long after each says it is there (theirs in a horde from elsewhere).
++        static const u32 SideAt[2] = { 0x120, 0x128 }, SideOut[3] = { 0x80, 0x90, 0x98 };
 +        static const u32 TalkWin = 0x3DC, VtTalkWin = 0xE52A0, TalkOn = 0xC9, TalkAsks = 0xCC;
 +        static const u32 LevelWin = 0x584, VtLevelWin = 0xE557C, LevelMon = 0xC0, LevelGains = 0xC4;
 +        static const u32 StepPool = 0x400B4, StepAt = 0x64, StepTotals[2] = { 0x15B7, 0x15BE };
@@ -560,6 +605,8 @@ index 0000000..6eb61de
 +        static const u32 ScreensSize = 0x280, PartyOwner[2] = { 0xA8, 0x140 }, BagNow = 0x1EC, QuestionNow = 0x23C, ForgetNow = 0x268;
 +        static const int ForgetParts = 2;
 +        static const u32 Gauge = 0x280, VtGauge = 0xDA9B4, BarList = 0x798, VtBar = 0xDAB18, VtBarOwn = 0xDAB4C;
++        static const u32 RowAt[2] = { 0xFC, 0x104 }, RowTo[2] = { 0xDC, 0xE4 }, RowPool = 0x28B58, RowOut[2] = { 0xC0, 0xD8 }, RowIn[2] = { 0xC8, 0xE0 };
++        static const u32 SideAt[2] = { 0xEC, 0xF4 }, SideOut[3] = { 0x98, 0xA8, 0xB0 };
 +        static const u32 TalkWin = 0x3A0, VtTalkWin = 0xDAAC8, TalkOn = 0x95, TalkAsks = 0x98;
 +        static const u32 LevelWin = 0x4DC, VtLevelWin = 0xDAD7C, LevelMon = 0x8C, LevelGains = 0x90;
 +        static const u32 StepPool = 0x3C97C, StepAt = 0x6C, StepTotals[2] = { 0x14C0, 0x14C7 };
@@ -1442,6 +1489,18 @@ index 0000000..b7afacd
 +    };
 +}
 +}
+diff --git a/plugin/Includes/Screens/BattleHud.hpp b/plugin/Includes/Screens/BattleHud.hpp
+index 64e4b6a..2fdbeb1 100644
+--- a/plugin/Includes/Screens/BattleHud.hpp
++++ b/plugin/Includes/Screens/BattleHud.hpp
+@@ -210,6 +210,7 @@ namespace Hud
+         u8 level = 0;
+         u8 gender = 2;          // 0 male, 1 female, 2 none
+         u16 hp = 0, maxHp = 0;
++        float fill = -1.f;      // the bar's own fraction, between two whole points (< 0: hp of maxHp)
+         float lag = -1.f;       // the lag bar's fraction (< 0: = the fill)
+         int exp = -1;           // player: 0..1000, < 0 none
+         u16 icon = 0;           // E: the box icon in the plate's gem (UI/IconService), 0 none
 diff --git a/plugin/Includes/Screens/BattlePanelStyled.hpp b/plugin/Includes/Screens/BattlePanelStyled.hpp
 index 5dd59d9..f3eda15 100644
 --- a/plugin/Includes/Screens/BattlePanelStyled.hpp
@@ -1742,7 +1801,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..c5edf59 100644
+index 2fd9395..2c438ae 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1756,11 +1815,11 @@ index 2fd9395..c5edf59 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.9.0
++SAPPHIRE_VERSION ?= 0.9.1
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.7.0
++SAPPHIRE_VERSION ?= 0.7.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -1883,15 +1942,16 @@ index 8acf604..60517b2 100644
      {
 diff --git a/plugin/Sources/Gen6Bars.cpp b/plugin/Sources/Gen6Bars.cpp
 new file mode 100644
-index 0000000..5a8f023
+index 0000000..6a897a5
 --- /dev/null
 +++ b/plugin/Sources/Gen6Bars.cpp
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,442 @@
 +// A battle's HP bars in HD (Gen6Bars.hpp).
 +
 +#include "Gen6Bars.hpp"
 +
 +#include <algorithm>
++#include <cmath>
 +#include <cstring>
 +
 +#include "Settings.hpp"
@@ -1921,6 +1981,7 @@ index 0000000..5a8f023
 +    bool BarSeen::operator==(const BarSeen &o) const
 +    {
 +        return shown == o.shown && mon == o.mon && hp == o.hp && max == o.max && level == o.level && status == o.status && exp == o.exp
++               && hpTo == o.hpTo && hpLeft == o.hpLeft && expTo == o.expTo && expLeft == o.expLeft
 +               && std::equal(stages, stages + 7, o.stages);
 +    }
 +
@@ -1935,44 +1996,63 @@ index 0000000..5a8f023
 +        return max != 0 && hp <= max && level >= 1 && level <= 100;
 +    }
 +
-+    static u8 Team(const MemRead &read, u32 party, BarsSeen::Ball out[6])
++    // Adds to the `have` there are: a partner's stand behind ours.
++    static u8 Team(const MemRead &read, u32 party, BarsSeen::Ball out[6], u8 have = 0)
 +    {
 +        u8 raw[Battle::PartySize], body[0x34];
-+        if (!read(party, raw, sizeof(raw)) || raw[0x18] < 1 || raw[0x18] > 6) return 0;
-+        for (u8 i = 0; i < raw[0x18]; i++)
++        if (!read(party, raw, sizeof(raw)) || raw[0x18] < 1 || raw[0x18] > 6) return have;
++        const u8 count = (u8)std::min<int>(raw[0x18], 6 - have);
++        BarsSeen::Ball mine[6];
++        for (u8 i = 0; i < count; i++)
 +        {
 +            const u32 fighter = Get32(raw + 4 * i);
 +            u8 level = 0;
-+            if (fighter == 0 || !read(fighter, body, sizeof(body)) || (out[i].mon = Get32(body)) == 0 || !Body(body, out[i].hp, out[i].max, level, out[i].status)) return 0;
++            if (fighter == 0 || !read(fighter, body, sizeof(body)) || (mine[i].mon = Get32(body)) == 0 || !Body(body, mine[i].hp, mine[i].max, level, mine[i].status)) return have;
 +        }
-+        return raw[0x18];
++        std::copy(mine, mine + count, out + have);
++        return (u8)(have + count);
++    }
++
++    u32 BarsLayout(const MemRead &read, u32 base, u32 screens)
++    {
++        u32 gauge = 0, picture = 0, work = 0;
++        return screens != 0 && Word(read, screens + Battle::Gauge, gauge) && gauge == base + Battle::VtGauge && Word(read, screens + Battle::Gauge + BarAt::Picture, picture)
++               && picture != 0 && Word(read, picture + 4, work) ? work : 0;
 +    }
 +
 +    bool ReadBars(const MemRead &read, const BattleSnap &battle, BarsSeen &out)
 +    {
 +        namespace B = Battle;
 +        out = BarsSeen();
-+        if (!battle.in || battle.mode > 1 || battle.main == 0) return false;
-+        u32 gauge = 0, picture = 0, list[6] = {}, view = 0, owner = 0, setup = 0;
++        if (!battle.in || battle.mode > 4 || battle.main == 0) return false;
++        u32 list[6] = {}, view = 0, owner = 0, setup = 0;
 +        u8 raw[24], kind = 0xFF, client = 0xFF;
-+        if (!Word(read, battle.screens + B::Gauge, gauge) || gauge != battle.base + B::VtGauge || !Word(read, battle.screens + B::Gauge + BarAt::Picture, picture) || picture == 0
-+            || !Word(read, picture + 4, out.layout) || out.layout == 0 || !read(battle.screens + B::BarList, raw, sizeof(raw)))
-+            return false;
++        if ((out.layout = BarsLayout(read, battle.base, battle.screens)) == 0 || !read(battle.screens + B::BarList, raw, sizeof(raw))) return false;
 +        for (int i = 0; i < 6; i++) list[i] = Get32(raw + 4 * i);
 +        // What kind: 0 a wild one. The way the view's own getter goes.
 +        if (!Word(read, battle.screens, view) || !Word(read, view + 0xC, owner) || owner == 0 || !Word(read, owner + 0x10, setup) || setup == 0 || !read(setup, &kind, 1)) return false;
 +        out.wild = kind == 0;
-+        out.two = battle.mode == 1;
-+        for (int i = 0; i < (out.two ? 4 : 2); i++)
++        out.mode = battle.mode;
++        // A side that hasn't slid in yet isn't there, whatever its bars say.
++        u32 places = 0;
++        bool in[2] = { true, true };
++        if (Word(read, battle.base + B::RowPool, places) && places != 0)
++            for (int side = 0; side < 2; side++)
++            {
++                u8 at[8], away[8];
++                in[side] = !read(battle.screens + B::Gauge + B::SideAt[side], at, 8) || !read(places + B::SideOut[side == 0 ? 0 : out.mode == 4 ? 2 : 1], away, 8) || !std::equal(at, at + 8, away);
++            }
++        for (int i = 0; i < (out.mode == 0 ? 2 : out.mode == 1 ? 4 : 6); i++)
 +        {
-+            u8 bar[0x5C], body[0x10C];
++            u8 bar[0x68], body[0x10C];
 +            u32 fighter = 0;
++            if (list[i] == 0 && out.mode > 1 && i > 1) continue;
 +            if (list[i] == 0 || !read(list[i], bar, 0x54)) return false;
 +            const bool self = Get32(bar) == battle.base + B::VtBarOwn;
 +            if (!self && Get32(bar) != battle.base + B::VtBar) return false;
 +            if (self && !read(list[i], bar, sizeof(bar))) return false;
 +            if ((fighter = Get32(bar + BarAt::Fighter)) == 0) continue;
-+            if (bar[BarAt::Hidden] != 0) continue;
++            if (bar[BarAt::Hidden] != 0 || !in[out.Theirs(i) ? 1 : 0]) continue;
 +            BarSeen &b = out.bar[i];
 +            u16 hp = 0;
 +            if (!read(fighter, body, sizeof(body)) || !Body(body, hp, b.max, b.level, b.status)) return false;
@@ -1981,7 +2061,19 @@ index 0000000..5a8f023
 +            if (b.mon == 0) return false;
 +            b.hp = (u16)std::min<u32>(Get32(bar + BarAt::Hp), b.max);
 +            for (int k = 0; k < 7; k++) b.stages[k] = body[BarAt::Stages + k] <= 12 ? (std::int8_t)(body[BarAt::Stages + k] - 6) : (std::int8_t)0;
-+            if (self) b.exp = (int)std::min<u32>(Get32(bar + BarAt::Exp), 100) * 10;
++            b.hpTo = b.hp;
++            if (bar[BarAt::HpMoves] != 0)
++            {
++                b.hpTo = (u16)std::min<u32>(Get32(bar + BarAt::HpTo), b.max);
++                b.hpLeft = (u8)std::min<u32>(Get32(bar + BarAt::HpFrames), 120);
++            }
++            if (self)
++            {
++                const u32 at = std::min<u32>(Get32(bar + BarAt::Exp), 100), to = std::min<u32>(Get32(bar + BarAt::ExpTo), 100);
++                b.exp = b.expTo = (int)at * 10;
++                // Two in a hundred a frame.
++                if (bar[BarAt::ExpMoves] != 0 && to > at) { b.expTo = (int)to * 10; b.expLeft = (u8)((to - at + 1) / 2); }
++            }
 +            b.shown = true;
 +        }
 +        const u32 parties = battle.main + B::MainParties;
@@ -1989,7 +2081,22 @@ index 0000000..5a8f023
 +        {
 +            out.ownCount = Team(read, parties + client * B::PartySize, out.own);
 +            if (!out.wild) out.foeCount = Team(read, parties + (client ^ 1) * B::PartySize, out.foe);
++            // With a partner, or against two Trainers: theirs too.
++            if (out.mode >= 1 && !out.wild)
++            {
++                if (out.ownCount > 0 && out.ownCount < 6) out.ownCount = Team(read, parties + (client + 2) * B::PartySize, out.own, out.ownCount);
++                if (out.foeCount > 0 && out.foeCount < 6) out.foeCount = Team(read, parties + ((client ^ 1) + 2) * B::PartySize, out.foe, out.foeCount);
++            }
 +        }
++        // The Poke Balls rolling in: on their way into view, or there.
++        if (!out.Any() && places != 0)
++            for (int side = 0; side < 2; side++)
++            {
++                u8 at[8], to[8], away[8], view[8];
++                const u32 row = battle.screens + B::Gauge;
++                out.roll[side] = (side == 0 || !out.wild) && read(row + B::RowAt[side], at, 8) && read(row + B::RowTo[side], to, 8) && read(places + B::RowOut[side], away, 8)
++                                 && read(places + B::RowIn[side], view, 8) && std::equal(to, to + 8, view) && !std::equal(at, at + 8, away);
++            }
 +        out.known = true;
 +        return true;
 +    }
@@ -1999,6 +2106,7 @@ index 0000000..5a8f023
 +    bool Bars::OwnBalls(void) const
 +    {
 +        const PartyBarMode mode = GetSettings().partyBar;
++        if (Rolling()) return m_seen.ownCount > 0 && m_seen.roll[0];
 +        return m_seen.ownCount > 0 && (mode == PartyBarMode::Always || (mode == PartyBarMode::Menu && m_choosing));
 +    }
 +
@@ -2007,7 +2115,7 @@ index 0000000..5a8f023
 +        if (!m_seen.known && !m_entered) return;
 +        m_seen = BarsSeen();
 +        m_entered = m_choosing = m_covered = m_card = false;
-+        std::fill(m_named, m_named + 4, 0u);
++        std::fill(m_named, m_named + Most, 0u);
 +        std::fill(m_ballMon, m_ballMon + 6, 0u);
 +        Touch();
 +    }
@@ -2025,15 +2133,15 @@ index 0000000..5a8f023
 +        p.name = nick;
 +        p.gender = mon.gender <= 1 ? mon.gender : (u8)2;
 +        p.shiny = mon.shiny;
-+        p.pokerus = (i & 1) == 0 && (mon.pokerus & 0xF) != 0;
++        p.pokerus = !m_seen.Theirs(i) && (mon.pokerus & 0xF) != 0;
 +        if (m_text != nullptr)
 +        {
 +            if (p.name.empty()) p.name = m_text->Species(mon.species);
 +            const Personal &own = m_text->Of(mon.species, mon.altForm);
-+            if ((i & 1) != 0 && own.read) { p.types[0] = own.types[0]; p.types[1] = own.types[1]; }
++            if (m_seen.Theirs(i) && own.read) { p.types[0] = own.types[0]; p.types[1] = own.types[1]; }
 +        }
 +        // The game's own mark: one of these was caught before. In the wild only.
-+        if ((i & 1) != 0 && m_seen.wild && mon.species >= 1 && mon.species <= LastSpecies)
++        if (m_seen.Theirs(i) && m_seen.wild && mon.species >= 1 && mon.species <= LastSpecies)
 +        {
 +            const Dex dex = ReadDex(m_read, Locate(m_read));
 +            p.caught = dex.read && dex.state[mon.species] == Seen::Caught;
@@ -2048,19 +2156,29 @@ index 0000000..5a8f023
 +        const BarsSeen was = m_seen;
 +        m_seen = seen;
 +        const int style = (int)GetSettings().uiStyle;
-+        if (choosing != m_choosing || covered != m_covered || card != m_card || style != m_style || was.two != seen.two) Touch();
++        if (choosing != m_choosing || covered != m_covered || card != m_card || style != m_style || was.mode != seen.mode || was.roll[0] != seen.roll[0] || was.roll[1] != seen.roll[1]) Touch();
++        for (int k = 0; k < 2; k++) if (seen.roll[k] && !was.roll[k]) m_rollAt[k] = now;
 +        m_choosing = choosing;
 +        m_covered = covered;
 +        m_card = card;
 +        m_style = style;
 +        if (!m_entered && seen.Any()) { m_entered = true; m_inAt = now; }
-+        for (int i = 0; i < Count; i++)
++        for (int i = 0; i < Most; i++)
 +        {
 +            const BarSeen &b = seen.bar[i], &a = was.bar[i];
-+            if (!b.shown) { if (a.shown) m_version[i]++; continue; }
++            if (!b.shown) { if (a.shown) m_version[Piece(i)]++; continue; }
 +            if (!a.shown) m_upAt[i] = now;
-+            if (!(a == b)) m_version[i]++;
-+            if (m_named[i] != b.mon || a.max != b.max || a.level != b.level) { Name(i); m_version[i]++; }
++            if (!(a == b)) m_version[Piece(i)]++;
++            // HP and EXP glide to where the game's are going, in the time it takes them. Somebody new, or a level's new bar: at once.
++            const auto follow = [&](Glide &g, float at, float to, u8 left, bool fresh) {
++                if (fresh) { g.Set(at); if (left != 0 && to != at) g.To(to, left / 30.f, now); }
++                else if (left != 0) { if (g.Goal() != to || !g.Moving(now)) g.To(to, left / 30.f, now); }
++                else if (g.Goal() != to) g.To(to, 0.12f, now);
++            };
++            const bool fresh = !a.shown || a.mon != b.mon || a.max != b.max;
++            follow(m_hp[i], b.hp, b.hpTo, b.hpLeft, fresh);
++            follow(m_exp[i], (float)b.exp, (float)b.expTo, b.expLeft, fresh || b.exp < a.exp);
++            if (m_named[i] != b.mon || a.max != b.max || a.level != b.level) { Name(i); m_version[Piece(i)]++; }
 +            Hud::HpPlate &p = m_plate[i];
 +            p.level = b.level;
 +            p.hp = b.hp;
@@ -2088,73 +2206,185 @@ index 0000000..5a8f023
 +        // Honeycomb has their pictures.
 +        if (Honey() && m_pic.load)
 +        {
-+            u16 wanted[10] = {};
-+            bool ready[10] = {};
-+            for (int i = 0; i < 4; i++) wanted[i] = seen.bar[i].shown ? m_icon[i] : (u16)0;
-+            for (int i = 0; i < 6; i++) wanted[4 + i] = i < seen.ownCount && OwnBalls() ? m_ballIcon[i] : (u16)0;
-+            m_pic.load(wanted, ready, 10);
-+            if (!std::equal(ready, ready + 10, m_iconIn)) { std::copy(ready, ready + 10, m_iconIn); Touch(); }
++            u16 wanted[Most + 6] = {};
++            bool ready[Most + 6] = {};
++            for (int i = 0; i < Most; i++) wanted[i] = seen.bar[i].shown ? m_icon[i] : (u16)0;
++            for (int i = 0; i < 6; i++) wanted[Most + i] = i < seen.ownCount && OwnBalls() ? m_ballIcon[i] : (u16)0;
++            m_pic.load(wanted, ready, Most + 6);
++            if (!std::equal(ready, ready + Most + 6, m_iconIn)) { std::copy(ready, ready + Most + 6, m_iconIn); Touch(); }
 +        }
 +    }
 +
-+    bool Bars::Moving(int i, u64 now) const
++    // --- The pictures ---
++
++    bool Bars::Shown(int piece) const
 +    {
-+        if (!Shown(i)) return false;
++        const bool foe = (piece & 1) != 0;
++        if (foe && m_covered) return false;
++        if (Rolling()) return piece == 0 ? OwnBalls() : piece == 1 && FoeBalls();
++        // The card reaches up to the second of theirs.
++        if (foe && m_card && (piece == 3 || m_seen.mode > 1)) return false;
++        for (int i = 0; i < Most; i++) if (m_seen.bar[i].shown && Piece(i) == piece) return true;
++        return false;
++    }
++
++    int Bars::Rows(bool foe) const
++    {
++        return Rolling() || m_seen.mode == 0 ? 1 : m_seen.mode == 1 ? 2 : m_seen.mode == 4 ? (foe ? 5 : 1) : 3;
++    }
++
++    bool Bars::Moving(int piece, u64 now) const
++    {
++        if (!Shown(piece)) return false;
++        if (Rolling()) return Seconds(m_rollAt[piece & 1], now) < Hud::PlateEntryTime;
 +        Hud::Clock c;
 +        c.shown = Seconds(m_inAt, now);
 +        c.reduced = Still();
-+        return Hud::PlatesEntering(c) || Seconds(m_upAt[i], now) < 0.2f;
++        if (Hud::PlatesEntering(c)) return true;
++        for (int i = 0; i < Most; i++) if (m_seen.bar[i].shown && Piece(i) == piece && (Seconds(m_upAt[i], now) < 0.2f || m_hp[i].Moving(now) || m_exp[i].Moving(now))) return true;
++        return false;
 +    }
 +
-+    static const float Up = Bars::Lift * 240.f / 1080.f;
++    static float Px(float y) { return y * 240.f / 1080.f; }
++    static const float Up = Px(Bars::Lift);
++    // From one bar of a side to the next (BattleHud.cpp, DoublesPlates and HcDoubles).
++    static float Pitch(bool foe) { return Honey() ? 126.f : foe ? 118.f : 120.f; }
 +
-+    UI::Rect Bars::Area(int i) const
++    // Five of theirs have to end above the buttons; three of a side leave the field some room.
++    float Bars::Small(bool foe) const { const int rows = Rows(foe); return rows > 3 ? 0.67f : rows == 3 ? 0.85f : 1.f; }
++
++    static UI::Rect Around(const UI::Rect &a, const UI::Rect &b)
 +    {
-+        const bool foe = (i & 1) != 0;
++        const int x = std::min(a.x, b.x), y = std::min(a.y, b.y);
++        return UI::Rect{ x, y, std::max(a.Right(), b.Right()) - x, std::max(a.Bottom(), b.Bottom()) - y };
++    }
++
++    UI::Rect Bars::Area(int piece) const
++    {
++        const bool foe = (piece & 1) != 0;
 +        const Hud::Look look = LookNow();
-+        UI::Rect r = m_seen.two ? Hud::DoublesPlateBox(foe, i >> 1, foe ? i == 3 : i == 0, look) : foe ? Hud::FoePlateBox(true, look) : Hud::PlayerPlateBox(look);
++        const int rows = Rows(foe);
++        UI::Rect r;
++        if (rows == 1) r = foe ? Hud::FoePlateBox(true, look) : Hud::PlayerPlateBox(look);
++        else if (rows == 2) r = Hud::DoublesPlateBox(foe, piece >> 1, foe ? piece == 3 : piece == 0, look);
++        else
++        {
++            r = Around(Hud::DoublesPlateBox(foe, 0, !foe, look), Hud::DoublesPlateBox(foe, 1, foe, look));
++            const int more = (int)std::ceil(Px(Pitch(foe)) * (rows - 2));
++            r.h += more;
++            if (!foe) r.y -= more;
++        }
 +        if (!foe) r.y -= (int)Up;
 +        return r;
 +    }
 +
-+    void Bars::Draw(int i, UI::Canvas &canvas, u64 now) const
++    // Theirs shrink to the upper right corner, ours to the lower left.
++    static void Pivot(const UI::Rect &area, bool foe, float &x, float &y)
 +    {
-+        if (!Shown(i)) return;
-+        const bool foe = (i & 1) != 0;
++        x = foe ? 400.f + 40.f / 3.f : -40.f / 3.f;
++        y = foe ? (float)area.y : (float)area.Bottom();
++    }
++
++    UI::Rect Bars::Seen(int piece) const
++    {
++        const bool foe = (piece & 1) != 0;
++        const UI::Rect a = Area(piece);
++        const float k = Small(foe);
++        float px, py;
++        Pivot(a, foe, px, py);
++        const int x = (int)std::floor(px + (a.x - px) * k), y = (int)std::floor(py + (a.y - py) * k);
++        return UI::Rect{ x, y, (int)std::ceil(px + (a.Right() - px) * k) - x, (int)std::ceil(py + (a.Bottom() - py) * k) - y };
++    }
++
++    int Bars::Balls(bool foe, Hud::Ball rail[6], Hud::PartyGem gems[6]) const
++    {
++        if (!(foe ? FoeBalls() : OwnBalls())) return 0;
++        const int count = foe ? m_seen.foeCount : m_seen.ownCount;
++        for (int k = 0; k < count; k++)
++        {
++            const BarsSeen::Ball &b = foe ? m_seen.foe[k] : m_seen.own[k];
++            const bool egg = !foe && m_egg[k];
++            rail[k] = egg ? Hud::Ball::Empty : b.hp == 0 ? Hud::Ball::Fainted : b.status != 0 ? Hud::Ball::Status : Hud::Ball::Ok;
++            gems[k].present = true;
++            gems[k].egg = egg;
++            gems[k].icon = !foe && m_iconIn[Most + k] ? m_ballIcon[k] : (u16)0;
++            gems[k].hp = b.hp;
++            gems[k].maxHp = b.max;
++        }
++        return count;
++    }
++
++    void Bars::Draw(int piece, UI::Canvas &canvas, u64 now) const
++    {
++        if (!Shown(piece)) return;
++        const bool foe = (piece & 1) != 0;
 +        const UI::Region::Scope region(GetSettings().uiStyle == UiStyle::Region);
 +        const Hud::Look look = LookNow();
-+        if (!foe) UI::Record::Lift(canvas.RecordSlot(), -(float)(int)Up);
-+        Hud::Clock c;
-+        c.shown = Seconds(m_inAt, now);
-+        c.reduced = Still();
-+        Hud::PlateMotion motion = Hud::PlateMotionAt(c, foe, look);
-+        // They come in once a battle; after that they only step aside for an attack, as the game's do.
-+        if (!Hud::PlatesEntering(c)) motion.alpha = motion.railAlpha = std::min(1.f, Seconds(m_upAt[i], now) / 0.15f);
-+
++        const int slot = canvas.RecordSlot(), rows = Rows(foe);
++        const float up = foe ? 0.f : -(float)(int)Up;
 +        Hud::Ball rail[6];
 +        Hud::PartyGem gems[6];
-+        int count = 0;
-+        const bool here = !m_seen.two || i == 0 || i == 3;
-+        if (here && (foe ? FoeBalls() : OwnBalls()))
++        const int count = Balls(foe, rail, gems);
++        Hud::Clock c;
++        c.reduced = Still();
++        if (Rolling())
 +        {
-+            count = foe ? m_seen.foeCount : m_seen.ownCount;
-+            for (int k = 0; k < count; k++)
-+            {
-+                const BarsSeen::Ball &b = foe ? m_seen.foe[k] : m_seen.own[k];
-+                const bool egg = !foe && m_egg[k];
-+                rail[k] = egg ? Hud::Ball::Empty : b.hp == 0 ? Hud::Ball::Fainted : b.status != 0 ? Hud::Ball::Status : Hud::Ball::Ok;
-+                gems[k].present = true;
-+                gems[k].egg = egg;
-+                gems[k].icon = !foe && m_iconIn[4 + k] ? m_ballIcon[k] : (u16)0;
-+                gems[k].hp = b.hp;
-+                gems[k].maxHp = b.max;
-+            }
++            // The balls alone: a bar that isn't there, from the moment its row comes in.
++            c.shown = Seconds(m_rollAt[foe ? 1 : 0], now) + (foe ? 0.35f : 0.55f);
++            Hud::PlateMotion motion = Hud::PlateMotionAt(c, foe, look);
++            motion.alpha = 0.f;
++            UI::Record::Lift(slot, up);
++            if (foe) Hud::DrawFoePlate(canvas, Hud::HpPlate(), look, rail, count, 1.f, &motion);
++            else Hud::DrawPlayerPlate(canvas, Hud::HpPlate(), look, rail, count, 1.f, &motion, gems);
++            return;
 +        }
-+        Hud::HpPlate p = m_plate[i];
-+        p.icon = m_iconIn[i] ? m_icon[i] : (u16)0;
-+        if (m_seen.two) Hud::DrawDoublesPlate(canvas, p, look, foe, i >> 1, rail, count, 1.f, &motion, foe ? nullptr : gems);
-+        else if (foe) Hud::DrawFoePlate(canvas, p, look, rail, count, 1.f, &motion);
-+        else Hud::DrawPlayerPlate(canvas, p, look, rail, count, 1.f, &motion, gems);
++        if (Small(foe) < 1.f)
++        {
++            float px, py;
++            Pivot(Area(piece), foe, px, py);
++            UI::Record::Scale(slot, Small(foe), px, py);
++        }
++        c.shown = Seconds(m_inAt, now);
++        const Hud::PlateMotion in = Hud::PlateMotionAt(c, foe, look);
++        // The balls go with the row at the outer end: our first, their last.
++        int last = -1;
++        for (int i = 0; i < Most; i++) if (m_seen.bar[i].shown && Piece(i) == piece) last = i;
++        bool first = true;
++        for (int i = 0; i < Most; i++)
++        {
++            if (!m_seen.bar[i].shown || Piece(i) != piece) continue;
++            Hud::PlateMotion motion = in;
++            // They come in once a battle; after that they only step aside for an attack, as the game's do.
++            if (!Hud::PlatesEntering(c)) motion.alpha = motion.railAlpha = std::min(1.f, Seconds(m_upAt[i], now) / 0.15f);
++            Hud::HpPlate p = m_plate[i];
++            p.icon = m_iconIn[i] ? m_icon[i] : (u16)0;
++            // The number never says 0, nor all, before it is so.
++            const float hp = m_hp[i].At(now);
++            p.hp = (u16)(m_hp[i].Goal() < hp ? std::ceil(hp) : std::floor(hp));
++            p.fill = p.maxHp != 0 ? std::min(1.f, hp / p.maxHp) : 0.f;
++            if (p.exp >= 0) p.exp = (int)std::max(0.f, m_exp[i].At(now));
++            const int row = m_seen.Row(i);
++            if (rows == 1)
++            {
++                UI::Record::Lift(slot, up);
++                if (foe) Hud::DrawFoePlate(canvas, p, look, rail, count, 1.f, &motion);
++                else Hud::DrawPlayerPlate(canvas, p, look, rail, count, 1.f, &motion, gems);
++            }
++            else if (rows == 2)
++            {
++                UI::Record::Lift(slot, up);
++                Hud::DrawDoublesPlate(canvas, p, look, foe, row, rail, (foe ? row == 1 : row == 0) ? count : 0, 1.f, &motion, foe ? nullptr : gems);
++            }
++            else
++            {
++                // A double battle's two rows, moved on: theirs grow downwards, ours upwards.
++                const int as = foe ? std::min(row, 1) : row == rows - 1 ? 1 : 0, steps = foe ? row - as : row - (rows - 2) - as;
++                UI::Record::Lift(slot, up + Px(Pitch(foe)) * steps);
++                const bool outer = foe ? i == last && as == 1 : first && as == 0;
++                Hud::DrawDoublesPlate(canvas, p, look, foe, as, rail, outer ? count : 0, 1.f, &motion, foe ? nullptr : gems);
++            }
++            first = false;
++        }
 +    }
 +}
 +}
@@ -4444,10 +4674,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..fe68fbf
+index 0000000..db63738
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1517 @@
+@@ -0,0 +1,1519 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -5510,29 +5740,31 @@ index 0000000..fe68fbf
 +        if (s_want != nullptr) Log(std::string("panel: ") + s_want);
 +    }
 +
-+    // A battle's HP bars. The game's are all parts of one picture, hidden as long as ours are there: what it shows before the
-+    // first of them (the Poke Balls that roll in) stays its own.
++    // A battle's HP bars. The game's, and the Poke Balls that roll in before them, are all parts of one picture: hidden as long
++    // as ours go by it. They stay beside a small window, too (whom to aim at).
 +    static void BarsFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
 +    {
 +        static bool s_covered = false, s_said = false;
 +        static G::BarsSeen seen;
 +        using Page = G::BattleSnap::Page;
 +        const bool here = in.scene == "DllBattle" && s_fightScreens != 0;
-+        const bool ours = here && in.hd && !in.saving && s_fightOn && out.window == G::Window::Off && !s_menu->Shown() && UI::Record::HostDrawsSlices();
-+        if (!ours && !s_covered) { seen = G::BarsSeen(); s_barsDraw.store(false, std::memory_order_relaxed); Lock lock(s_lock); s_bars.Leave(); return; }
++        const bool ours = here && in.hd && !in.saving && s_fightOn && (out.window == G::Window::Off || out.window == G::Window::Corner) && !s_menu->Shown() && UI::Record::HostDrawsSlices();
++        if (!here) s_covered = false;
 +        static u32 s_turn = 0;
-+        if (here && ((++s_turn & 1) != 0 || !ours)) G::ReadBars(G::GameMemory, s_fightSnap, seen);      // as often as the battle itself moves on
-+        const bool any = ours && seen.known && seen.Any();
-+        if (here && seen.known) Cover(seen.layout, ours && (any || s_covered));
-+        s_covered = ours && seen.known && (any || s_covered);
++        if (!here) seen = G::BarsSeen();
++        else if (ours && ((++s_turn & 1) != 0 || !s_covered)) G::ReadBars(G::GameMemory, s_fightSnap, seen);      // as often as the battle itself moves on
++        const bool cover = ours && seen.known;
++        if (cover || s_covered) { Cover(G::BarsLayout(G::GameMemory, s_fightBase, s_fightScreens), cover); s_covered = cover; }
++        bool any = false;
 +        {
 +            Lock lock(s_lock);
 +            const Page page = s_fightSnap.page;
 +            if (ours) s_bars.Step(seen, now, page == Page::Command, page >= Page::Party && page != Page::Question, s_talk.LevelShown());
 +            else s_bars.Leave();
++            any = s_bars.Any();
 +        }
 +        s_barsDraw.store(any, std::memory_order_relaxed);
-+        if (any && !s_said) { s_said = true; Log(Utils::Format("battle bars: HD, %s, %s, %u and %u balls", seen.two ? "double" : "single", seen.wild ? "wild" : "trainer", (u32)seen.ownCount, (u32)seen.foeCount)); }
++        if (any && !s_said) { s_said = true; Log(Utils::Format("battle bars: HD, kind %u, %s, %u and %u balls", (u32)seen.mode, seen.wild ? "wild" : "trainer", (u32)seen.ownCount, (u32)seen.foeCount)); }
 +    }
 +
 +    // The field's text box and lists. The keys stay the game's; a finger anywhere is A for a text, or the row it is on.
@@ -8248,10 +8480,18 @@ index eb4ce55..beb713c 100644
          return hit;
      }
 diff --git a/plugin/Sources/Screens/BattleHud.cpp b/plugin/Sources/Screens/BattleHud.cpp
-index a93cfd6..01f8004 100644
+index a93cfd6..523224f 100644
 --- a/plugin/Sources/Screens/BattleHud.cpp
 +++ b/plugin/Sources/Screens/BattleHud.cpp
-@@ -1081,7 +1081,7 @@ namespace Hud
+@@ -31,6 +31,7 @@ namespace Hud
+     // design px, scaled with the bar), so HP 1 of 999 (0.3 px) doesn't read as an empty, fainted bar;
+     // 0 HP stays empty. (The kit gauge keeps 1 screen px, the Party panel 3 px, Classic 1 px.)
+     static constexpr float MinHpFill = 2.f;
++    static float HpFraction(const HpPlate &p) { return p.fill >= 0.f ? p.fill : p.maxHp > 0 ? (float)p.hp / p.maxHp : 0.f; }
+     static float HpFillW(float full, float frac)
+     {
+         if (frac <= 0.f || full <= 0.f) return 0.f;
+@@ -1081,7 +1082,7 @@ namespace Hud
          // While the card slides they take no taps: "B Back" comes where "L Close" was, and the second tap of a
          // double tap on Close left the page.
          const bool still = card <= 0.f || card >= 1.f;
@@ -8260,6 +8500,42 @@ index a93cfd6..01f8004 100644
          Chip(canvas, bx + hdx, 598.f, T::Button::B, labels.back, ha * (1.f - card), still);
          if (card > 0.f)
          {
+@@ -1405,7 +1406,7 @@ namespace Hud
+             Tray(canvas, p, look, true, -1, railOn, dx, 0.f, a, marks);
+             NameLevel(canvas, p, 1492.f + dx, 1450.f + 470.f - 124.f + dx, 52.f, 470.f - 142.f - 0.6f * 64.f, a);
+             const float white = StatusRing(canvas, p, 1552.f + dx, 116.f, 324.f, 28.f, 7.f, a, marks);
+-            DrawGauge(canvas, 1552.f + dx, 116.f, 324.f, 28.f, 4.f, p.maxHp > 0 ? (float)p.hp / p.maxHp : 0.f, p.lag, a, white);
++            DrawGauge(canvas, 1552.f + dx, 116.f, 324.f, 28.f, 4.f, HpFraction(p), p.lag, a, white);
+         }
+         if (rail != nullptr && railCount > 0)
+             Rail(canvas, look, true, 1680.f, 178.f, rail, railCount, alpha, m);
+@@ -1433,7 +1434,7 @@ namespace Hud
+             Tray(canvas, p, look, false, -1, false, dx, 0.f, a, marks);
+             NameLevel(canvas, p, 28.f + dx, 360.f + dx, 896.f, 520.f - 202.f, a);
+             const float white = StatusRing(canvas, p, 30.f + dx, 958.f, 340.f, 30.f, 7.f, a, marks);
+-            DrawGauge(canvas, 30.f + dx, 958.f, 340.f, 30.f, 4.f, p.maxHp > 0 ? (float)p.hp / p.maxHp : 0.f, p.lag, a, white);
++            DrawGauge(canvas, 30.f + dx, 958.f, 340.f, 30.f, 4.f, HpFraction(p), p.lag, a, white);
+             // The EXP bar first and the HP numbers over it (they were drawn first and the
+             // bar over their lower part), each number's line held between the gauge (988 + its 2 px
+             // ring) and the bar's ring (1028 - 1.5): the 9 px line (+ 2 px slack) centred on 1014 ran
+@@ -1570,7 +1571,7 @@ namespace Hud
+         const bool numbers = !foe && Slices::On(canvas) && look == Look::D;
+         const float gw = numbers ? g.w - 206.f : g.w - g.h * 1.4f - 56.f;
+         const float white = StatusRing(canvas, p, gx, g.y + 18.f, gw, 28.f, 7.f, alpha, marks);
+-        DrawGauge(canvas, gx, g.y + 18.f, gw, 28.f, 4.f, p.maxHp > 0 ? (float)p.hp / p.maxHp : 0.f, p.lag, alpha, white);
++        DrawGauge(canvas, gx, g.y + 18.f, gw, 28.f, 4.f, HpFraction(p), p.lag, alpha, white);
+         if (numbers) EdgeNumbers(canvas, p, g.x + g.w - 30.f, g.y + 13.f, alpha);
+     }
+ 
+@@ -2459,7 +2460,7 @@ namespace Hud
+         // Gauge: left L, top 52, 24 tall, to 40 px (foe) or 168 px (player: the HP numbers) short of the end.
+         const float gaugeW = W - L - (g.foe ? 40.f : 168.f);
+         const float white = StatusRing(canvas, p, x + L, y + 52.f, gaugeW, 24.f, 8.f, alpha, marks);
+-        HGauge(canvas, x + L, y + 52.f, gaugeW, 24.f, p.maxHp > 0 ? (float)p.hp / p.maxHp : 0.f, p.lag, alpha, white);
++        HGauge(canvas, x + L, y + 52.f, gaugeW, 24.f, HpFraction(p), p.lag, alpha, white);
+         if (g.foe)
+         {
+             // Types: typepill_<type>_22 at (L, H - 2), 6 apart.
 diff --git a/plugin/Sources/Screens/BattlePanelStyled.cpp b/plugin/Sources/Screens/BattlePanelStyled.cpp
 index bf9aba4..be619d6 100644
 --- a/plugin/Sources/Screens/BattlePanelStyled.cpp
@@ -81269,10 +81545,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..b3b4eea
+index 0000000..f78b364
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,212 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -81417,21 +81693,26 @@ index 0000000..b3b4eea
 +
 +### HP bars
 +
-+`Gen6Bars.*` draws them with Ultra Sun's plates in single and double battles; triple, rotation and horde battles keep the
-+game's. The game's run on, hidden, and say what to show. Same in both games but for where they hang on the battle's screens:
++`Gen6Bars.*` draws them with Ultra Sun's plates in every kind of battle; three of a side are drawn at 0.85 and a horde's five at
++0.67, one picture a side. The game's run on, hidden, and say what to show. Same in both games but for where they hang on the battle's screens:
 +
 +| | Alpha Sapphire | X |
 +| --- | --- | --- |
 +| `btl::BtlvUiGauge` (its picture, `+0x14`, holds every bar and the Poke Balls) | `+0x288`, table `0xE517C` | `+0x280`, `0xDA9B4` |
-+| the list of six bars, ours even, theirs odd | `+0x8E4` | `+0x798` |
++| the list of six bars, ours even, theirs odd (a horde: the first ours) | `+0x8E4` | `+0x798` |
 +| `btl::BtlvGaugeBase`, `BtlvGaugeSelf` (ours alone in a single battle, with EXP) | `0xE52F0`, `0xE5324` | `0xDAB18`, `0xDAB4C` |
 +
 +A bar: `+0x0C` the fighter, `+0x34` hidden (0: it is there), `+0x3C` HP as far as the bar has got, `+0x54` EXP in percent, the
 +same way. The fighter: `+0x04` whom it passes for while `+0x1B` has 0x40, `+0x104` the seven stages (6: none). The setup's
 +first byte (view `+0x0C`, `+0x10`) is 0 in the wild: then no Poke Balls of theirs, but the mark for one caught before.
 +
-+The whole picture is hidden (as the text boxes, by its screen number) from the first bar on. What it shows before that, the Poke
-+Balls rolling in at a trainer's, is the game's. Ours stand 234 px (1080p) higher than Ultra Sun's, above the text box.
++A bar on its way: `+0x40` the HP it goes to, `+0x48` frames left of 40 (30 a second), `+0x50` moving; `+0x58` and `+0x64` the same of
++EXP, two in a hundred a frame. Ours glide there in that time (`Glide`): the game's steps are whole points, few and coarse.
++
++The bars say they are there long before they can be seen: each side slides in as one. Where a side is and where it waits out of
++sight (`SideAt`, `SideOut` in `Gen6Battle.hpp`) decide. So do `RowAt`, `RowTo` for the Poke Balls that roll in at a Trainer's.
++
++The whole picture is hidden (as the text boxes, by its screen number) from the battle's start. Ours stand 234 px (1080p) higher than Ultra Sun's, above the text box.
 +
 +### The panel
 +
@@ -81617,10 +81898,10 @@ index 0f080de..9baca44 100644
 +	./$(OUT)/gen6x_menu_test $(OUT)/gen6x-fixture
 diff --git a/plugin/tests/gen6_bars_cases.inc b/plugin/tests/gen6_bars_cases.inc
 new file mode 100644
-index 0000000..352edaf
+index 0000000..8fd5d29
 --- /dev/null
 +++ b/plugin/tests/gen6_bars_cases.inc
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,115 @@
 +    {   // A battle's HP bars (Gen6Bars.hpp): what the game's say, when they are there, and that ours keep clear of the rest.
 +        namespace B = G::Battle; namespace A = G::BarAt; namespace Hud = Screens::Hud;
 +        std::map<u32, u8> m; const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
@@ -81637,7 +81918,7 @@ index 0000000..352edaf
 +        put(Parties + 0x18, 6, 1); put(Parties + B::PartySize + 0x18, 3, 1);
 +        const auto bar = [&](int i, bool own, int who, int hidden, int hp) { const u32 b = Bar + 0x100 * i; put(b, Base + (own ? B::VtBarOwn : B::VtBar), 4); put(b + A::Fighter, who < 0 ? 0 : Man + 0x1000 * who, 4); put(b + A::Hidden, hidden, 1); put(b + A::Hp, hp, 4); put(b + A::Exp, 62, 4); put(Scr + B::BarList + 4 * i, b, 4); };
 +        bar(0, true, 0, 2, 40); bar(1, false, 8, 1, 90); put(Scr + B::BarList + 20, 0, 4); G::BarsSeen seen;
-+        CHECK(G::ReadBars(read, s, seen) && seen.known && !seen.Any() && !seen.wild && !seen.two && seen.layout == Work && seen.ownCount == 6 && seen.foeCount == 3);
++        CHECK(G::ReadBars(read, s, seen) && seen.known && !seen.Any() && !seen.wild && seen.mode == 0 && seen.layout == Work && seen.ownCount == 6 && seen.foeCount == 3);
 +        bar(0, true, 0, 0, 77); put(Man + A::Stages, 8, 1); put(Man + A::Stages + 4, 5, 1);
 +        CHECK(G::ReadBars(read, s, seen) && seen.bar[0].shown && !seen.bar[1].shown && seen.bar[0].hp == 77 && seen.bar[0].max == 100 && seen.bar[0].level == 30 && seen.bar[0].exp == 620);
 +        CHECK(seen.bar[0].stages[0] == 2 && seen.bar[0].stages[4] == -1 && seen.bar[0].stages[1] == 0 && seen.own[3].hp == 0 && seen.own[1].status == 1 && seen.foe[2].status == 4);
@@ -81645,7 +81926,7 @@ index 0000000..352edaf
 +        // Disguised as another: that one's name, as the game's bar says.
 +        put(Man + 0x8000 + 4, mons[2], 4); CHECK(G::ReadBars(read, s, seen) && seen.bar[1].mon == mons[1]); put(Man + 0x8000 + 0x1B, 0x40, 1); CHECK(G::ReadBars(read, s, seen) && seen.bar[1].mon == mons[2]); put(Man + 0x8000 + 0x1B, 0, 1);
 +        put(Setup, 0, 1); CHECK(G::ReadBars(read, s, seen) && seen.wild && seen.foeCount == 0); put(Setup, 1, 1);
-+        for (u8 mode = 2; mode < 5; mode++) { s.mode = mode; CHECK(!G::ReadBars(read, s, seen) && !seen.known); }      // these stay the game's
++        s.mode = 5; CHECK(!G::ReadBars(read, s, seen) && !seen.known); s.mode = 2; CHECK(G::ReadBars(read, s, seen) && seen.bar[1].shown && !seen.bar[2].shown);      // a place without a bar
 +        s.mode = 1; CHECK(!G::ReadBars(read, s, seen)); s.mode = 0;
 +        put(Scr + B::Gauge, 5, 4); CHECK(!G::ReadBars(read, s, seen) && seen.layout == 0); put(Scr + B::Gauge, Base + B::VtGauge, 4);
 +        put(Bar, 7, 4); CHECK(!G::ReadBars(read, s, seen) && !seen.Any()); put(Bar, Base + B::VtBarOwn, 4);
@@ -81678,8 +81959,60 @@ index 0000000..352edaf
 +            // Gone for an attack, back after: no second entrance.
 +            G::BarsSeen gone = seen; gone.bar[0].shown = gone.bar[1].shown = false; bars.Step(gone, t, false, false, false); CHECK(!bars.Any()); t += 100; bars.Step(seen, t, false, false, false); CHECK(bars.Any() && bars.Moving(0, t)); t += 250; CHECK(!bars.Moving(0, t));
 +            // Two against two.
-+            s.mode = 1; for (int i = 0; i < 4; i++) bar(i, false, i & 1 ? 8 + i / 2 * 2 : i / 2, 0, 30 + i); CHECK(G::ReadBars(read, s, seen) && seen.two && seen.bar[3].shown && seen.bar[2].shown);
++            s.mode = 1; for (int i = 0; i < 4; i++) bar(i, false, i & 1 ? 8 + i / 2 * 2 : i / 2, 0, 30 + i); CHECK(G::ReadBars(read, s, seen) && seen.mode == 1 && seen.bar[3].shown && seen.bar[2].shown);
 +            bars.Step(seen, t, true, false, false); t += 3000; room(); CHECK(bars.Shown(3)); DumpBars(style, "double", { draw(0), draw(1), draw(2), draw(3) }); bars.Step(seen, t, false, false, true); CHECK(bars.Shown(1) && !bars.Shown(3));
++            // Two Trainers against us and a partner: their teams behind the first ones'.
++            put(Parties + 2 * B::PartySize, Man, 4); put(Parties + 2 * B::PartySize + 0x18, 1, 1); put(Parties + 3 * B::PartySize, Man + 0xA000, 4); put(Parties + 3 * B::PartySize + 4, Man + 0x8000, 4); put(Parties + 3 * B::PartySize + 0x18, 2, 1);
++            CHECK(G::ReadBars(read, s, seen) && seen.ownCount == 6 && seen.foeCount == 5 && seen.foe[3].status == 4); put(Parties + 2 * B::PartySize + 0x18, 0, 1); put(Parties + 3 * B::PartySize + 0x18, 0, 1);
++            // Three against three, a rotation battle; five against one.
++            const int button = (int)(Hud::CommandBox(look).y);
++            for (int mode = 2; mode < 5; mode++)
++            {
++                s.mode = (u8)mode; for (int i = 0; i < 6; i++) bar(i, i == 0 && mode == 4, mode == 4 ? (i == 0 ? 0 : 8 + (i - 1) % 3) : i & 1 ? 8 + i / 2 : i / 2, 0, 25 + i); put(Setup, mode == 4 ? 0 : 1, 1);
++                CHECK(G::ReadBars(read, s, seen) && seen.mode == mode); for (int i = 0; i < 6; i++) CHECK(seen.bar[i].shown && seen.Theirs(i) == (mode == 4 ? i > 0 : (i & 1) == 1));
++                bars.Step(seen, t, true, false, false); t += 3000; CHECK(bars.Shown(0) && bars.Shown(1) && !bars.Shown(2) && !bars.Shown(3)); room(); const std::vector<u8> a = draw(0), b = draw(1); DumpBars(style, mode == 4 ? "horde" : mode == 2 ? "triple" : "rotation", { a, b });
++                int levels = 0; for (size_t i = 0; i + 4 <= b.size() && b[i + 1] != 0; i += b[i + 1] * 4u) if (b[i] == UI::Record::OpText2 && b[i + 3] == 2 && b[i + 24] == '5') levels++; CHECK(levels == (mode == 4 ? 5 : 3));
++                const UI::Rect x = bars.Seen(0), y = bars.Seen(1); CHECK(y.Right() >= 400 && y.y >= 0 && x.Right() < y.x + 60); if (mode == 2) std::printf("gen6 bars: three: ours %d-%d, theirs to %d\n", (int)x.y, (int)x.Bottom(), (int)y.Bottom()); else if (mode == 4) std::printf("gen6 bars: five: theirs to %d, buttons from %d\n", (int)y.Bottom(), button);
++                bars.Step(seen, t, false, false, true); CHECK(bars.Shown(0) && !bars.Shown(1));
++                G::BarsSeen one = seen; one.bar[3].shown = false; const u32 v0 = bars.Version(0), v1 = bars.Version(1); bars.Step(one, t, false, false, true); CHECK(bars.Version(0) == v0 && bars.Version(1) != v1);
++            }
++            put(Setup, 1, 1); s.mode = 0;
++            {   // HP and EXP glide: every picture a little further, never past the end, there when the game is, whatever the steps it takes.
++                bar(0, true, 0, 0, 20); bar(1, false, 8, 0, 20); for (int i = 0; i < 2; i++) { put(Bar + 0x100 * i + A::HpTo, 20, 4); put(Bar + 0x100 * i + A::HpMoves, 0, 1); } put(Bar + A::ExpTo, 62, 4); put(Bar + A::ExpMoves, 0, 1);
++                const auto see = [&] { CHECK(G::ReadBars(read, s, seen)); bars.Step(seen, t, false, false, false); };
++                bars.Step(G::BarsSeen(), t, false, false, false); see(); t += 3000; see(); CHECK(bars.Hp(0, t) == 20.f && bars.Exp(0, t) == 620.f && !bars.Moving(0, t) && !bars.Moving(1, t));
++                for (int down = 0; down < 2; down++)
++                {
++                    const int from = down ? 20 : 3, to = down ? 3 : 20; for (int i = 0; i < 2; i++) put(Bar + 0x100 * i + A::Hp, from, 4); for (int i = 0; i < 2; i++) put(Bar + 0x100 * i + A::HpTo, from, 4); see(); t += 1000; see();
++                    for (int i = 0; i < 2; i++) { put(Bar + 0x100 * i + A::HpTo, to, 4); put(Bar + 0x100 * i + A::HpMoves, 1, 1); } put(Bar + A::Exp, 62, 4); put(Bar + A::ExpTo, 90, 4); put(Bar + A::ExpMoves, 1, 1);
++                    float was = (float)from, big = 0.f, xp = bars.Exp(0, t); int at3 = from, steps = 0;
++                    for (int f = 0; f < 80; f++)        // 60 pictures a second, the game's 40 steps at 30, seen every other time
++                    {
++                        t += f % 3 == 0 ? 17 : 16; const int left = 40 - f / 2; if (f % 2 == 0) { at3 = to + (at3 - to) * (left - 1) / left; for (int i = 0; i < 2; i++) { put(Bar + 0x100 * i + A::Hp, left > 1 ? at3 : to, 4); put(Bar + 0x100 * i + A::HpFrames, left - 1, 4); if (left == 1) put(Bar + 0x100 * i + A::HpMoves, 0, 1); } const int x = std::min(90, 62 + f); put(Bar + A::Exp, x, 4); if (x == 90) put(Bar + A::ExpMoves, 0, 1); }
++                        if (f % 2 == 0) see();
++                        const float v = bars.Hp(0, t), e = bars.Exp(0, t); if (f == 0) xp = 620.f; CHECK(down ? v <= was && v >= to : v >= was && v <= to); CHECK(e >= xp && e <= 900.f); big = std::max(big, std::fabs(v - was)); steps += v != was; was = v; xp = e; CHECK(bars.Hp(1, t) == v);
++                        if (f == 20) { CHECK(bars.Moving(0, t) && bars.Moving(1, t)); draw(0); }
++                    }
++                    t += 200; see(); CHECK(bars.Hp(0, t) == (float)to && bars.Exp(0, t) == 900.f && big < 0.5f && steps > 60); if (style == 3 && down) std::printf("gen6 bars: 17 HP go in %d pictures, the largest step %.2f\n", steps, big);
++                }
++                // A level: the bar starts anew at once. Somebody else: at once.
++                put(Bar + A::Exp, 5, 4); put(Bar + A::ExpTo, 5, 4); see(); CHECK(bars.Exp(0, t) == 50.f); put(Bar + A::Fighter, Man + 0x2000, 4); put(Bar + A::Hp, 42, 4); see(); CHECK(bars.Hp(0, t) == 42.f);
++                put(Bar + A::ExpTo, 62, 4);
++            }
++            // A Trainer's battle opens: no bars yet, the balls come in, theirs first; gone as the bars come.
++            {
++                const u32 Places = 0x790000, Row = Scr + B::Gauge; put(Base + B::RowPool, Places, 4);
++                const auto place = [&](u32 at2, int k) { put(at2, 0x43000000 + k, 4); put(at2 + 4, 0x42000000 + k, 4); };
++                for (int k = 0; k < 2; k++) { place(Places + B::RowOut[k], 1 + k); place(Places + B::RowIn[k], 5 + k); place(Row + B::RowAt[k], 1 + k); place(Row + B::RowTo[k], 9); }
++                // (Each bar says it is there from the start: only once its side slides in is it.)
++                for (int k = 0; k < 2; k++) { place(Places + B::SideOut[k], 20 + k); place(Row + B::SideAt[k], 20 + k); }
++                bar(0, true, 0, 0, 77); bar(1, false, 8, 0, 60); bars.Step(G::BarsSeen(), t, false, false, false);
++                const auto look2 = [&] { CHECK(G::ReadBars(read, s, seen)); bars.Step(seen, t, false, false, false); };
++                look2(); CHECK(!bars.Any()); place(Row + B::RowTo[1], 6); look2(); CHECK(!bars.Any()); place(Row + B::RowAt[1], 3); look2(); CHECK(!bars.Shown(0) && bars.Shown(1) && bars.Moving(1, t) && seen.roll[1] && !seen.roll[0]);
++                place(Row + B::RowTo[0], 5); place(Row + B::RowAt[0], 5); look2(); t += 2000; CHECK(bars.Shown(0) && bars.Shown(1) && !bars.Moving(0, t)); const std::vector<u8> a = draw(0), b = draw(1); CHECK(!has(a, "Marshy")); CHECK(!has(b, "50")); CHECK(a.size() > 150 && b.size() > 150); DumpBars(style, "opening", { a, b });
++                put(Setup, 0, 1); look2(); CHECK(!bars.Shown(1)); put(Setup, 1, 1);
++                place(Row + B::SideAt[0], 21); look2(); t += 3000; look2(); CHECK(!seen.roll[0] && !seen.roll[1] && bars.Shown(0) && !bars.Shown(1) && has(draw(0), "Marshy")); place(Row + B::SideAt[1], 30); look2(); CHECK(bars.Shown(1)); put(Base + B::RowPool, 0, 4);
++            }
 +            bars.Step(G::BarsSeen(), t, false, false, false); CHECK(!bars.Any()); bar(0, true, 0, 0, 77); bar(1, false, 8, 0, 60);
 +        }
 +        SetSettings(had); Host::App(true, true);
@@ -83388,7 +83721,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..2ff27a5
+index 0000000..9435c4a
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -83412,8 +83745,8 @@ index 0000000..2ff27a5
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.9.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.7.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.9.1", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.7.1", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

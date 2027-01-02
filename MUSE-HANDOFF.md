@@ -3,26 +3,27 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.7.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
+**This is 0.7.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
 
-- **HP bars in HD**, with names, levels, HP, your EXP bar, status (PAR, BRN and so on) and stat changes, in Ultra Sun's look.
-- **Poke Balls of both parties in HD**, while FIGHT, BAG, POKEMON and RUN are up. In the wild only yours.
-- Single and double battles. Triple, rotation and horde battles keep the game's own bars for now.
+- **Fixed: the HP bars no longer pop up early, vanish and come back** at the start of a battle.
+- **Fixed: HP goes down (and up) smoothly**, yours and theirs. The EXP bar too.
+- **The Poke Balls that roll in when a Trainer battle starts are in HD.**
+- **HD bars in triple, rotation and horde battles.**
 
-**Bart:** push this kit to a new branch called `test-0.7.0`, not to main.
+**Bart:** push this kit to a new branch called `test-0.7.1`, not to main.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. A wild battle: one bar each, none of the old ones behind it. HP goes down smoothly when somebody is hit.
-2. Win: your EXP bar fills, and the level on it changes if somebody levels up.
-3. Switch Pokemon: the new one's name, level and HP are right.
-4. A trainer battle: both rows of Poke Balls, right count.
-5. After it you can walk, and the gem is back.
+1. A wild battle: the bars come in once and stay until somebody attacks.
+2. Hit and get hit: both HP bars glide down.
+3. Win: your EXP bar glides too.
+4. A Trainer battle: the Poke Balls roll in at the start in HD, none of the old ones.
+5. Triple, rotation and horde battles: whenever you come to one.
 
 If something is missing, wrong or there twice: L + R brings the game's own battle screen for that battle. Then send a screenshot and `stars-x.log`.
 
-Still the game's own: the Poke Balls that roll in when a trainer battle starts, and the PC in the Pokemon Center, which comes next.
+Next: the PC in the Pokemon Center.
 
 ## Muse: build it
 
