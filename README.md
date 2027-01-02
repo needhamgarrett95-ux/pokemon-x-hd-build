@@ -44,7 +44,7 @@ Updated as test builds land. Public download is still the old build until the ne
 - **0.11.0-0.11.3** PC boxes/items/release, Hall of Fame. Test crash fixed. Phone green.
 - **0.12.0** HD Fly map. Working, some bugs being fixed.
 - **0.13.0** Project Helix name/title, install name `project-helix.starsmod`.
-- **0.14.0-0.14.4** HD map, title splash replacing intro, startup performance fixes, Continue polish. Testing now.
+- **0.14.0-0.14.5** HD map, title splash replacing intro, startup performance fixes, Continue polish. Testing now.
 
 ### Next
 - Trainer Card, keyboard/naming, shops.
