@@ -3,18 +3,19 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.6.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, the fix for the double text boxes too, and adds:
+**This is 0.6.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, the fix for the double text boxes too, and adds:
 
+- **The red arrow of the old text box is gone**, the one that was left beside people's heads.
 - **Battle text in HD**: everything the battle says, at the battle's own speed. While the buttons are up, "What will ... do?" stands small at their left.
 - **The level-up card in HD**: who grew, the old numbers with what they gain, then the new ones.
 - Both follow Options, Display, **Text Boxes**: HD, or Game for the game's own.
 
-**Bart:** push this kit to a new branch called `test-0.6.0`, not to main.
+**Bart:** push this kit to a new branch called `test-0.6.1`, not to main. It takes the place of the battle text build before it.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. Talk to somebody and to the nurse: one box each time, not two.
+1. Talk to somebody: one box, and no red arrow anywhere.
 2. A wild battle: every message once, in HD, none of the old ones behind it.
 3. Win until somebody levels up: the card with the gains, A, the new numbers, A.
 4. A trainer battle: what they say before and after it, and "Will you switch?".
