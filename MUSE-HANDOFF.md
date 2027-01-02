@@ -3,15 +3,25 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.4.1, a test build. Branch only: no release, nothing posted.** One fix over the field panel build:
+**This is 0.5.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it (theme Prism Gold, EV / IV viewer, field panel) and adds:
 
-- **The dark screen is gone.** The panel's layer covered the whole picture, and the Stars app puts an almost black sheet behind any layer that large (360 x 200 or more), because it takes it for a menu. The layer now covers only its corner at the top left. Nothing else changed: same gem, same HP, same buttons.
+- **Text boxes in HD**: what people say while you walk, in the game's theme, typed at the game's own speed.
+- **Choices in HD**: Yes / No and the other lists people give you. D-pad and A as always, or tap the answer. A tap anywhere goes on with the text.
+- Options, Display, **Text Boxes**: HD, or Game for the game's own.
+- **Fixed: the bottom screen no longer covers Continue** after the title screen. L + R still brings it up if you want it.
 
-**Bart:** push this kit to a new branch called `test-0.4.1`, not to main. It takes the place of the field panel build before it.
+**Bart:** push this kit to a new branch called `test-0.5.0`, not to main. The build before it stays as it is: it is the one for the release.
 
-All tests pass on a computer, with a new one that fails if the layer ever gets that large again. **This fix has not run on a phone yet.**
+All tests pass on a computer and the code compiles for the 3DS. The text reader gives the same as the game's own code on 128,941 frames. **Not run on a phone yet.**
 
-**Garrett's test, save copied first:** walk around: the picture must be as bright as always, with the gem there, and with the panel open. Then X and B, one wild battle, and talk to somebody: still bright each time.
+**Garrett's test, save copied first:**
+1. Start the game: nothing covers Continue.
+2. Talk to somebody with a long text, and read a sign.
+3. Talk to the nurse in a Pokemon Center: the question, then Yes and No, once with the D-pad and once with a tap.
+4. Buy something in a shop (the shop itself is still the game's).
+5. After each one: you can walk, and the gem is back.
+
+If a text is missing, stuck or there twice: Options, Display, Text Boxes, Game. Then send a screenshot and `stars-x.log`.
 
 ## Muse: build it
 
