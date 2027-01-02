@@ -3,18 +3,15 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.3.1, a test build. Branch only: no release, nothing posted.** It holds everything before it.
+**This is 0.4.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it (theme Prism Gold, EV / IV viewer, easier taps) and adds one thing:
 
-- **New theme, Prism Gold**, in place of the last one: every screen, the left panels too. Decorations stand exactly where Alola Edge's flowers stand, switches have a gem, and pictures on the battle buttons stay inside the button.
-- **EV / IV viewer**: Pokemon, Summary, Stats, then **X** (or tap its sign): every IV and EV with a bar, the totals, and how many EVs are left. X goes back. It reads only, it changes nothing.
-- **Easier taps**: a tap just beside a small button (A, B, L, R, pockets, tabs, rows, the PC's arrows) counts for the nearest one.
-- Pictures, colours and taps only. Saving, items, the PC and the battles' code are as before.
+- **Field panel**: a gem at the top left while you walk. Tap it: the party's HP, live, and three buttons that go straight to Pokemon, Bag and Map. B goes straight back to the game. Options, Display, **Field Panel**: Off, Gem, or Open from the start.
 
-**Bart: push this kit to a branch called `test-0.3.1`, not to main.** The build starts by itself. Give Garrett the `.starsmod` from the finished run.
+**Bart: test the build before this one first.** Push this kit to a new branch called `test-0.4.0`, not to main. If this one misbehaves, the one before is the way back.
 
-All tests pass on a computer. **Not run on a phone yet.**
+All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
-**Garrett's test:** X, Options, Battle/UI Style, pick **Prism Gold**. Open Pokemon, a Summary, Bag, PC Boxes, Pokedex and one easy wild battle. In a Summary go to Stats and press X. Any empty spot or missing picture: go back to Alola Edge and send a screenshot.
+**Garrett's test, save copied first:** walk around, tap the gem, look at the HP. Tap Pokemon, then B. Tap Bag, then B. Tap Map, then B: you should be walking again each time. Then talk to somebody and take one wild battle: the gem must be gone in the battle and come back after it. If a button does nothing or you can't walk, send `stars-x.log`.
 
 ## Muse: build it
 

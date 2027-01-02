@@ -593,6 +593,73 @@ index 0000000..8712cce
 +    };
 +}
 +}
+diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
+new file mode 100644
+index 0000000..bedfc7e
+--- /dev/null
++++ b/plugin/Includes/Gen6Dock.hpp
+@@ -0,0 +1,61 @@
++#pragma once
++
++// The field panel: a gem at the top left while the player walks. A tap opens the party's HP, live, with three signs that go
++// straight to Pokemon, the Bag and the map (Gen6Main.cpp presses X for the player and turns to that page). It only reads,
++// and only the finger on its own places is its. Pure, as Gen6Menu.hpp: tests/gen6_menu_test.cpp runs it on the PC.
++
++#include <string>
++#include <vector>
++
++#include "Gen6.hpp"
++#include "Gen6Menu.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    class Dock
++    {
++    public:
++        enum class Mode : u8 { Off, Button, Open };         // the setting: not there, closed at first, open at first
++        enum class Hit : u8 { None, Gem, Party, Bag, Map };
++        struct Mon
++        {
++            std::string name;
++            u16 hp = 0, max = 0, icon = 0;
++            u8 level = 0, status = 0;
++            bool egg = false, ready = false;
++            bool operator==(const Mon &o) const { return name == o.name && hp == o.hp && max == o.max && icon == o.icon && level == o.level && status == o.status && egg == o.egg && ready == o.ready; }
++        };
++
++        void Setup(MemRead read, const Library *text, const Pictures &pictures) { m_read = read; m_text = text; m_pic = pictures; }
++        void Set(Mode mode) { if (mode != m_mode) { m_mode = mode; m_open = mode == Mode::Open; m_version++; } }
++        Mode Setting(void) const { return m_mode; }
++
++        // Once a frame. `free`: the player walks, nothing of the menus or the bottom screen is up.
++        void Step(bool free, u64 now);
++        bool Shown(void) const { return m_shown; }
++        bool Open(void) const { return m_open; }
++        // A finger on the picture, in screen pixels. Gem turns the panel; the others are for the caller.
++        Hit Tap(int x, int y, u64 now);
++
++        u32 Version(void) const { return m_version; }
++        bool Moving(u64 now) const { return m_shown && m_turnAt != 0 && now < m_turnAt + 400; }
++        void Draw(UI::Canvas &canvas, u64 now) const;
++        const std::vector<Mon> &Team(void) const { return m_team; }
++
++    private:
++        void Read(void);
++        Hit At(int x, int y) const;
++
++        MemRead m_read;
++        const Library *m_text = nullptr;
++        Pictures m_pic;
++        Mode m_mode = Mode::Button;
++        bool m_shown = false, m_open = false;
++        u32 m_version = 0, m_free = 0, m_age = 0;
++        u64 m_turnAt = 0;
++        std::vector<Mon> m_team;
++    };
++}
++}
 diff --git a/plugin/Includes/Gen6Finger.hpp b/plugin/Includes/Gen6Finger.hpp
 new file mode 100644
 index 0000000..926a01f
@@ -820,10 +887,10 @@ index 0000000..d587c85
 +}
 diff --git a/plugin/Includes/Gen6Menu.hpp b/plugin/Includes/Gen6Menu.hpp
 new file mode 100644
-index 0000000..1f857b9
+index 0000000..0a598dc
 --- /dev/null
 +++ b/plugin/Includes/Gen6Menu.hpp
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,201 @@
 +#pragma once
 +
 +// Alpha Sapphire's menus on the top screen, drawn with Stars Deluxe's screens: the X menu, the party with its item
@@ -879,6 +946,8 @@ index 0000000..1f857b9
 +
 +        // The game's X menu came up. `back`: from one of its own screens (the cursor stays).
 +        void Open(u64 now, bool back);
++        // Straight to one of its entries ("pokemon", "bag", "map"): B there leaves the menu. Not there yet: the X menu as always.
++        Order OpenTo(const char *entry, u64 now);
 +        void Close(void);
 +        Page Now(void) const { return m_page; }
 +        bool Shown(void) const { return m_page != Page::None; }
@@ -911,6 +980,7 @@ index 0000000..1f857b9
 +        void Go(Page page, u64 now);
 +        void Changed(void) { m_version++; }
 +        Order Ask(Order order);
++        Order Back(u64 now);        // B on a page: the X menu, or out if it was opened straight
 +        Order OpenGame(Entry entry);
 +        Order Choose(int index, u64 now);
 +        Order PressX(u32 keys, u64 now);
@@ -948,7 +1018,7 @@ index 0000000..1f857b9
 +        Where m_at;
 +
 +        Page m_page = Page::None;
-+        bool m_waiting = false;
++        bool m_waiting = false, m_straight = false;
 +        u32 m_version = 0;
 +        std::string m_note;
 +        bool m_noteOk = false;
@@ -1175,20 +1245,21 @@ index 5f0f44f..a78f1ce 100644
      enum class BattleSpeed : uint8_t { Normal, Fast, Instant };
      bool ParseBattleSpeed(const std::string &value, BattleSpeed &out);
 diff --git a/plugin/Includes/SettingsMenu.hpp b/plugin/Includes/SettingsMenu.hpp
-index d831384..29af603 100644
+index d831384..17ba321 100644
 --- a/plugin/Includes/SettingsMenu.hpp
 +++ b/plugin/Includes/SettingsMenu.hpp
-@@ -35,6 +35,9 @@ namespace SettingsMenu
+@@ -35,6 +35,10 @@ namespace SettingsMenu
          LookOnix, LookGengar, LookDragonite, LookGarchomp, LookSlowpoke,
          Follower,
          Blur, Steady,
 +#if SD_GEN6
 +        HdBattle,       // Alpha Sapphire: our battle buttons, or its bottom screen in the window
++        FieldPanel,     // the gem while walking: the party's HP and three shortcuts (Gen6Dock.hpp)
 +#endif
          Count
      };
      constexpr int RowCount = (int)Row::Count;
-@@ -72,6 +75,14 @@ namespace SettingsMenu
+@@ -72,6 +76,14 @@ namespace SettingsMenu
      const RowDef &Def(Row row);
      inline bool IsGame(Row row) { return (Def(row).flags & FlagGame) != 0; }
  
@@ -1387,7 +1458,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..78b7647 100644
+index 2fd9395..4bf6be8 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1401,11 +1472,11 @@ index 2fd9395..78b7647 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.5.1
++SAPPHIRE_VERSION ?= 0.6.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.3.1
++SAPPHIRE_VERSION ?= 0.4.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -1435,7 +1506,7 @@ index 2fd9395..78b7647 100644
 +ifneq ($(SD_GEN6),0)
 +SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
 +                  Buttons.cpp Cursor.cpp Demo.cpp Design.cpp Device.cpp DexStyled.cpp Font.cpp Game.cpp \
-+                  GameAssets.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp \
++                  GameAssets.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp \
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
 +                  PartyMenu.cpp PartyStyled.cpp PerfGate.cpp PlateKit.cpp PokeIcons.cpp PokedexList.cpp Raster.cpp \
 +                  Record.cpp RomfsText.cpp Scene.cpp ScreenBuffer.cpp Settings.cpp SettingsFile.cpp SettingsMenu.cpp SettingsMenuView.cpp Slices.cpp \
@@ -3489,6 +3560,162 @@ index 0000000..a5f0629
 +    }
 +}
 +}
+diff --git a/plugin/Sources/Gen6Dock.cpp b/plugin/Sources/Gen6Dock.cpp
+new file mode 100644
+index 0000000..b05150b
+--- /dev/null
++++ b/plugin/Sources/Gen6Dock.cpp
+@@ -0,0 +1,150 @@
++// The field panel (Gen6Dock.hpp).
++
++#include "Gen6Dock.hpp"
++
++#include <algorithm>
++#include <cstdio>
++
++#include "Gen6Finger.hpp"
++#include "Lang.hpp"
++#include "Screens/PartyMenu.hpp"
++#include "Settings.hpp"
++#include "Target.hpp"
++#include "UI/Design.hpp"
++#include "UI/PlateKit.hpp"
++#include "UI/Record.hpp"
++#include "UI/Region.hpp"
++#include "UI/Slices.hpp"
++#include "UI/StyleD.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    namespace P = UI::Plate;
++    namespace DZ = UI::Design;
++    using P::Font;
++    using P::Pen;
++
++    // 1080p px. The gem stays where it is, the panel hangs below it.
++    static const float GemX = 78.f, GemY = 190.f, GemW = 84.f, Left = 36.f, Top = 246.f, Wide = 348.f, RowH = 62.f, SignW = 108.f, SignH = 104.f;
++    static const int Settle = 20, ReadEvery = 30;       // frames
++
++    static UI::Color Line(void) { return UI::Region::On() ? ByGame(UI::Rgb(255, 255, 255, 0x50), UI::Rgb(0xFF, 0x3B, 0x4E, 0xE0), UI::Rgb(0xF0, 0xC6, 0x5E, 0xE0)) : UI::Rgb(0xFF, 0xFF, 0xFF, 0x50); }
++    static float RowY(int i) { return Top + 14.f + RowH * i; }
++    static float SignY(int mons) { return RowY(mons) + 8.f; }
++    static float Tall(int mons) { return SignY(mons) + SignH + 10.f - Top; }
++
++    void Dock::Read(void)
++    {
++        const std::vector<Pk7> party = ReadParty(m_read, Locate(m_read));
++        if (party.empty() && !m_team.empty()) return;       // it never gets empty: not readable just now
++        std::vector<Mon> team;
++        for (const Pk7 &mon : party)
++        {
++            // The game has one of them open just now, or something is off: what was read last stays.
++            if (mon.form == Pk7Form::Invalid || mon.species == 0 || (!mon.isEgg && (mon.maxHp == 0 || mon.hp > mon.maxHp))) return;
++            Mon m;
++            m.egg = mon.isEgg;
++            char nick[3 * 13 + 1];
++            Utf16ToUtf8(mon.nickname, 13, nick, sizeof(nick));
++            m.name = m.egg ? std::string(TR("mon.egg", "Egg", "")) : nick[0] != 0 ? std::string(nick) : m_text != nullptr ? m_text->Species(mon.species) : std::string();
++            if (!m.egg) { m.hp = mon.hp; m.max = mon.maxHp; m.level = mon.level; m.status = (u8)mon.status; }
++            if (m_pic.icon) m.icon = m_pic.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, mon.isEgg);
++            team.push_back(m);
++        }
++        u16 want[6] = {};
++        bool ready[6] = {};
++        for (size_t i = 0; i < team.size() && i < 6; i++) want[i] = team[i].icon;
++        if (m_pic.load && !team.empty()) m_pic.load(want, ready, (u32)std::min<size_t>(team.size(), 6));
++        for (size_t i = 0; i < team.size() && i < 6; i++) team[i].ready = ready[i];
++        if (team == m_team) return;
++        m_team = team;
++        m_version++;
++    }
++
++    void Dock::Step(bool free, u64 now)
++    {
++        (void)now;
++        m_free = free && m_mode != Mode::Off ? std::min<u32>(m_free + 1, 1000) : 0;
++        const bool shown = m_free >= (u32)Settle;       // not for the moment between two screens
++        if (m_free == (u32)Settle || (shown && m_open && ++m_age >= (u32)ReadEvery)) { m_age = 0; Read(); }
++        if (shown != m_shown) { m_shown = shown; m_turnAt = 0; m_version++; }
++    }
++
++    Dock::Hit Dock::At(int x, int y) const
++    {
++        const auto in = [&](float rx, float ry, float rw, float rh) { const UI::Rect r = DZ::SpotRect(rx, ry, rw, rh); return x >= r.x && x < r.Right() && y >= r.y && y < r.Bottom(); };
++        if (in(GemX - GemW / 2.f, GemY - GemW / 2.f, GemW, GemW)) return Hit::Gem;
++        if (!m_open) return Hit::None;
++        const int n = (int)m_team.size();
++        for (int i = 0; i < 3; i++) if (in(Left + 12.f + SignW * i, SignY(n), SignW, SignH)) return i == 0 ? Hit::Party : i == 1 ? Hit::Bag : Hit::Map;
++        return n > 0 && in(Left, Top, Wide, SignY(n) - Top) ? Hit::Party : Hit::None;
++    }
++
++    Dock::Hit Dock::Tap(int x, int y, u64 now)
++    {
++        if (!m_shown) return Hit::None;
++        if (!FingerFind(x, y, [&](int px, int py) { return At(px, py) != Hit::None; })) return Hit::None;
++        const Hit hit = At(x, y);
++        if (hit != Hit::Gem) return hit;
++        m_open = !m_open;
++        m_turnAt = now;
++        m_age = 0;
++        if (m_open) Read();
++        m_version++;
++        return hit;
++    }
++
++    void Dock::Draw(UI::Canvas &canvas, u64 now) const
++    {
++        const UI::Region::Scope look(GetSettings().uiStyle == UiStyle::Region);
++        DZ::Begin(canvas);
++        const Pen screen = P::PagePen(canvas).At(-DZ::Side(), 0.f);
++        const bool still = UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Full;
++        const float t = still || m_turnAt == 0 || now >= m_turnAt + 220 ? 1.f : (float)(now - m_turnAt) / 220.f, e = 1.f - (1.f - t) * (1.f - t) * (1.f - t), open = m_open ? e : 1.f - e;
++        const UI::Color ink = UI::Rgb(0x0B, 0x15, 0x30), white = UI::Rgb(255, 255, 255);
++        if (open > 0.f)
++        {
++            const int n = (int)m_team.size();
++            const Pen pen = screen.At(-(1.f - open) * 120.f, 0.f).Faded(open);
++            const float h = Tall(n);
++            pen.Fill(Left - 4.f, Top - 4.f, Wide + 8.f, h + 8.f, 20.f, UI::Rgb(0x0B, 0x15, 0x30, 0xE6));
++            pen.Shaded(Left, Top, Wide, h, 16.f, UI::Region::Tone(UI::Rgb(0x14, 0x66, 0xC2)), UI::Region::Tone(UI::Rgb(0x12, 0x3E, 0x8E)));
++            pen.Ring(Left + 6.f, Top + 6.f, Wide - 12.f, h - 12.f, 11.f, 2.f, Line());
++            for (int i = 0; i < n; i++)
++            {
++                const Mon &m = m_team[i];
++                const float y = RowY(i), x = Left + 82.f, right = Left + Wide - 22.f;
++                const bool out = !m.egg && m.hp == 0;
++                if (m.ready) pen.Icon(m.icon, Left + 47.f, y + 30.f, 54.f, out);
++                // What the Party calls it, over the icon's foot.
++                static const UI::Color fills[6] = { white, UI::Rgb(0xE0, 0xA8, 0x00), UI::Rgb(0x7A, 0x78, 0x98), UI::Rgb(0x3F, 0xB8, 0xE8), UI::Rgb(0xE0, 0x5A, 0x38), UI::Rgb(0xA0, 0x40, 0xC8) };
++                if (!out && m.status > 0 && m.status < 6) pen.StatusPill(PartyStatusName(m.status), Left + 14.f, y + 38.f, fills[m.status], 22.f);
++                char hp[16] = "";
++                if (!m.egg) std::snprintf(hp, sizeof(hp), "%u/%u", m.hp, m.max);
++                const Font number = { 21.f, 1000, false, 2.f, 2.f, 0.f };
++                const float room = right - x - (m.egg ? 0.f : P::TextWidth(hp, number) + 12.f);
++                pen.Text(m.name, x, y + (m.egg ? 30.f : 18.f), P::Fit(Font{ 24.f, 1000, false, 2.2f, 2.f, 0.f }, m.name, room, 13.f), out ? UI::Rgb(0xB4, 0xBC, 0xCC) : white, ink, DZ::Anchor::Mid);
++                if (m.egg) continue;
++                pen.Text(hp, right, y + 18.f, number, white, ink, DZ::Anchor::Mid, DZ::Align::Right);
++                pen.Gauge(x, y + 36.f, right - x, 16.f, m.max != 0 ? (float)m.hp / m.max : 0.f, P::Look::Edge);
++            }
++            static const char *const signs[3] = { "x_medal_pokemon_58", "x_medal_bag_58", "x_medal_map_58" };
++            const std::string words[3] = { TR("xmenu.name.pokemon", "Pok\u00e9mon", ""), TR("xmenu.name.bag", "Bag", ""), TR("xmenu.name.map", "Map", "") };
++            for (int i = 0; i < 3; i++)
++            {
++                const float cx = Left + 12.f + SignW * (i + 0.5f), y = SignY(n);
++                pen.Slice(signs[i], cx - 29.f, y + 4.f);
++                pen.Text(words[i], cx, y + 84.f, P::Fit(Font{ 21.f, 1000, false, 2.f, 2.f, 0.f }, words[i], SignW - 8.f, 12.f), white, ink, DZ::Anchor::Mid, DZ::Align::Center);
++            }
++        }
++        const UI::Slices::Info *gem = UI::Slices::Find("f_nest_bloom");
++        if (gem != nullptr)
++        {
++            const Pen pen = screen.Faded(m_open ? 1.f : 0.86f);
++            pen.Stretched("f_nest_bloom", GemX - GemW / 2.f, GemY - GemW / 2.f, GemW, GemW * gem->pngH / gem->pngW);
++        }
++    }
++}
++}
 diff --git a/plugin/Sources/Gen6Icons.cpp b/plugin/Sources/Gen6Icons.cpp
 new file mode 100644
 index 0000000..380e0bf
@@ -3636,10 +3863,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..4c3f869
+index 0000000..ea42b55
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1119 @@
+@@ -0,0 +1,1189 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -3671,6 +3898,7 @@ index 0000000..4c3f869
 +#include "Gen6.hpp"
 +#include "Gen6Battle.hpp"
 +#include "Gen6Flow.hpp"
++#include "Gen6Dock.hpp"
 +#include "Gen6Menu.hpp"
 +#include "Gen6Panel.hpp"
 +#include "Gen6Rom.hpp"
@@ -4008,6 +4236,7 @@ index 0000000..4c3f869
 +    static Mutex s_lock;                    // the menu and what it draws from
 +    static G::Menu *s_menu = nullptr;
 +    static G::BattlePage s_battle;          // the battle's buttons; never up together with the menu
++    static G::Dock s_dock;                  // the gem and the party's HP while walking; only when neither of them is
 +    static volatile bool s_battleOn = false;
 +    static G::Library *s_library = nullptr;
 +    static UI::GameAssets *s_assets = nullptr;
@@ -4095,12 +4324,13 @@ index 0000000..4c3f869
 +            PartySetDock(host);
 +            const u64 now = osGetTime();
 +            const bool battle = s_battle.Shown();
-+            const UI::Rect area = battle ? s_battle.Area() : s_menu->Area();
-+            const u32 version = battle ? s_battle.Version() | 0x80000000u : s_menu->Version() & 0x7FFFFFFFu;
-+            bool redraw = s_drawnVersion != version || (battle ? s_battle.Moving(now) : s_menu->Moving(now)) || styled != s_styled;
++            const bool dock = !battle && !s_menu->Shown() && s_dock.Shown();
++            const UI::Rect area = battle ? s_battle.Area() : dock ? UI::Rect{ 0, 0, 400, 240 } : s_menu->Area();
++            const u32 version = battle ? (s_battle.Version() & 0x3FFFFFFFu) | 0x80000000u : dock ? (s_dock.Version() & 0x3FFFFFFFu) | 0x40000000u : s_menu->Version() & 0x3FFFFFFFu;
++            bool redraw = s_drawnVersion != version || (battle ? s_battle.Moving(now) : dock ? s_dock.Moving(now) : s_menu->Moving(now)) || styled != s_styled;
 +            if (fresh || !s_layer.Matches(fb) || area.x != s_area.x || area.y != s_area.y || area.w != s_area.w || area.h != s_area.h || styled != s_styled)
 +            {
-+                if (!s_layer.SetupHiRes(fb, area, battle ? 0 : s_menu->Radius(), UI::MenuSlot, pixels, UI::ScreenBuffer::Bytes))
++                if (!s_layer.SetupHiRes(fb, area, battle || dock ? 0 : s_menu->Radius(), UI::MenuSlot, pixels, UI::ScreenBuffer::Bytes))
 +                {
 +                    s_lock.Unlock();
 +                    return false;
@@ -4109,10 +4339,11 @@ index 0000000..4c3f869
 +                s_styled = styled;
 +                redraw = true;
 +            }
-+            if (redraw && (battle || s_menu->Shown()))
++            if (redraw && (battle || dock || s_menu->Shown()))
 +            {
 +                UI::Canvas canvas = s_layer.Begin();
 +                if (battle) s_battle.Draw(canvas, now);
++                else if (dock) s_dock.Draw(canvas, now);
 +                else s_menu->Draw(canvas, now);
 +                s_drawnVersion = version;
 +            }
@@ -4245,9 +4476,10 @@ index 0000000..4c3f869
 +    {
 +        namespace S = SettingsMenu;
 +        G::Choices c;
-+        c.get = [](S::Row row) { return row == S::Row::HdBattle ? (s_hdBattle ? 1 : 0) : S::Get(GetSettings(), row); };
++        c.get = [](S::Row row) { return row == S::Row::HdBattle ? (s_hdBattle ? 1 : 0) : row == S::Row::FieldPanel ? (int)s_dock.Setting() : S::Get(GetSettings(), row); };
 +        c.set = [](S::Row row, int value) {
 +            if (row == S::Row::HdBattle) SetHdBattle(value != 0);
++            else if (row == S::Row::FieldPanel) s_dock.Set((G::Dock::Mode)std::max(0, std::min(value, 2)));
 +            else
 +            {
 +                Settings s = GetSettings();
@@ -4451,6 +4683,55 @@ index 0000000..4c3f869
 +        return snap.in;
 +    }
 +
++    // The gem and its panel while the player walks (Gen6Dock.hpp). Every finger on the picture is ours then, as it is without
++    // the panel: the game's bottom screen, which nobody sees, gets none. The keys stay the game's.
++    static const char *s_want = nullptr;        // the page a tap asked for: X is pressed for the player, the menu opens there
++    static bool s_straight = false;             // opened that way: out of the X menu after a screen of the game's, too
++    static u32 s_wantAge = 0;
++    static void DockFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
++    {
++        static bool s_ours = false, s_touching = false;
++        const bool free = in.hd && in.scene == "DllField" && !in.event && !in.saving && in.menuThere && s_flow.Now() == G::Flow::Phase::Field && out.window == G::Window::Off
++                          && s_leaving == 0 && UI::Record::HostDrawsSlices() && UI::Record::HostTapsOnPicture()
++                          && (s_dock.Shown() || (CaptureRealHeld() & AllKeys & ~((u32)Key::DPadUp | (u32)Key::DPadDown | (u32)Key::DPadLeft | (u32)Key::DPadRight | (u32)Key::B)) == 0);
++        {
++            Lock lock(s_lock);
++            s_dock.Step(free, now);
++        }
++        if (s_dock.Shown() != s_ours)
++        {
++            s_ours = s_dock.Shown();
++            s_touching = true;      // a finger already down isn't a tap
++            if (s_ours) InputCaptureBegin(0, false, true);
++            else if (!s_menu->Shown() && !s_battleOn) InputCaptureEnd();
++        }
++        if (s_want != nullptr)
++        {
++            // X as a player presses it: short, once more if nothing came. No answer (somebody talks, a scene runs): forgotten.
++            s_wantAge++;
++            const bool press = !in.event && s_flow.Now() == G::Flow::Phase::Field && (s_wantAge <= 5 || (s_wantAge > 40 && s_wantAge <= 45));
++            ButtonsActionSet(press ? (u32)Key::X : 0u);
++            if (s_wantAge > 90 && !in.event) { Log("panel: the X menu didn't come"); s_want = nullptr; }
++            return;
++        }
++        if (!s_ours) return;
++        s_straight = false;
++        u32 tx = 0, ty = 0;
++        const bool touching = CaptureRealTouch(tx, ty), tap = touching && !s_touching;
++        s_touching = touching;
++        if (!tap) return;
++        float x = 0.f, y = 0.f;
++        TouchToLayer(tx, ty, x, y);
++        G::Dock::Hit hit;
++        {
++            Lock lock(s_lock);
++            hit = s_dock.Tap((int)x, (int)y, now);
++        }
++        s_want = hit == G::Dock::Hit::Party ? "pokemon" : hit == G::Dock::Hit::Bag ? "bag" : hit == G::Dock::Hit::Map ? "map" : nullptr;
++        s_wantAge = 0;
++        if (s_want != nullptr) Log(std::string("panel: ") + s_want);
++    }
++
 +    static void FrameWork(void)
 +    {
 +        const u64 now = osGetTime();
@@ -4525,15 +4806,22 @@ index 0000000..4c3f869
 +        }
 +        if (out.open)
 +        {
++            G::Order straight;
++            bool leave = false;
 +            {
 +                Lock lock(s_lock);
 +                if (s_itemIcons.size() > 120) s_itemIcons.clear();
 +                s_itemWanted.clear();
-+                s_menu->Open(now, out.again);
++                // Back from a screen of the game's that the panel led to: on, out of the X menu, without showing it.
++                if (out.again && s_straight) { s_straight = false; leave = true; }
++                else if (s_want != nullptr) { straight = s_menu->OpenTo(s_want, now); s_straight = true; ButtonsActionSet(0); }
++                else { s_menu->Open(now, out.again); s_straight = false; }
++                s_want = nullptr;
 +            }
 +            s_stage.store(Nothing, std::memory_order_release);
-+            s_leaving = 0;
-+            InputCaptureBegin(AllKeys, true, true);
++            s_leaving = leave ? 47 : 0;
++            TakeOrder(straight, now);
++            if (!leave) InputCaptureBegin(AllKeys, true, true);
 +        }
 +
 +        if (s_flow.Now() == G::Flow::Phase::Menu)
@@ -4593,13 +4881,14 @@ index 0000000..4c3f869
 +            }
 +        }
 +
++        DockFrame(in, out, now);
 +        const bool shown = s_menu->Shown();
 +        if (s_shown && !shown) InputCaptureEndLetGo(AllKeys);       // what is still held stays hidden from the game until let go
 +        s_shown = shown;
-+        s_layerOn = shown || s_battle.Shown();
++        s_layerOn = shown || s_battle.Shown() || s_dock.Shown();
 +        SetWindow(out.window);
 +        // While nothing of the bottom screen shows, a tap on the picture must not press what lies there unseen.
-+        UI::Record::SetTouchBlock(!shown && !s_battleOn && out.window == G::Window::Off);
++        UI::Record::SetTouchBlock(!shown && !s_battleOn && !s_dock.Shown() && out.window == G::Window::Off);
 +        if (!shown) CursorUpdate();
 +
 +        // Instant text and the battle's waits.
@@ -4661,7 +4950,7 @@ index 0000000..4c3f869
 +        }
 +        std::vector<std::string> warnings;
 +        Settings s = ParseSettings(text, warnings);
-+        for (const std::string &w : warnings) if (w.find("hd_battle") == std::string::npos) Log("ini: " + w);
++        for (const std::string &w : warnings) if (w.find("hd_battle") == std::string::npos && w.find("field_panel") == std::string::npos) Log("ini: " + w);
 +        s.aspect = 0.f;         // the 16:9 camera is Ultra Sun's
 +        for (const auto &scene : s.scenes)
 +            if (scene.first.compare(0, 3, "Dll") == 0)
@@ -4676,6 +4965,13 @@ index 0000000..4c3f869
 +            const size_t line = text.rfind('\n', at) == std::string::npos ? 0 : text.rfind('\n', at) + 1, end = std::min(text.find('\n', at), text.size());
 +            if (text.find_first_not_of(" \t", line) != at) continue;       // a comment
 +            SetHdBattle(text.substr(at, end - at).find("off") == std::string::npos);
++        }
++        for (size_t at = text.find("field_panel"); at != std::string::npos; at = text.find("field_panel", at + 1))
++        {
++            const size_t line = text.rfind('\n', at) == std::string::npos ? 0 : text.rfind('\n', at) + 1, end = std::min(text.find('\n', at), text.size());
++            if (text.find_first_not_of(" \t", line) != at) continue;
++            const std::string value = text.substr(at, end - at);
++            s_dock.Set(value.find("off") != std::string::npos ? G::Dock::Mode::Off : value.find("open") != std::string::npos ? G::Dock::Mode::Open : G::Dock::Mode::Button);
 +        }
 +    }
 +
@@ -4723,6 +5019,7 @@ index 0000000..4c3f869
 +        s_menu = new G::Menu();
 +        s_menu->Setup(G::GameMemory, s_library, PictureSource(), OwnChoices());
 +        s_battle.Setup(G::GameMemory, s_library, PictureSource());
++        s_dock.Setup(G::GameMemory, s_library, PictureSource());
 +        XMenuInstallStyles();
 +
 +        StartPanel(PanelMode::Off, s_game->offsets.gxDisplayTransfer.address, s_game->offsets.gxTextureCopy.address);
@@ -4761,10 +5058,10 @@ index 0000000..4c3f869
 +}
 diff --git a/plugin/Sources/Gen6Menu.cpp b/plugin/Sources/Gen6Menu.cpp
 new file mode 100644
-index 0000000..ed3bb04
+index 0000000..6029866
 --- /dev/null
 +++ b/plugin/Sources/Gen6Menu.cpp
-@@ -0,0 +1,1590 @@
+@@ -0,0 +1,1610 @@
 +#include "Gen6Finger.hpp"
 +#include "Gen6Menu.hpp"
 +
@@ -4924,6 +5221,26 @@ index 0000000..ed3bb04
 +
 +    // --- Pages ---
 +
++    Order Menu::OpenTo(const char *entry, u64 now)
++    {
++        Open(now, false);
++        const int index = XMenuFind(entry);
++        if (index < 0 || !XMenuVisible(index)) return Order();
++        m_x = index;
++        const Order o = Choose(index, now);
++        m_straight = m_page != Page::X || o.kind != Order::None;
++        return o;
++    }
++
++    Order Menu::Back(u64 now)
++    {
++        if (!m_straight) { Go(Page::X, now); return Order(); }
++        m_straight = false;
++        Order o;
++        o.kind = Order::Leave;
++        return Ask(o);
++    }
++
 +    void Menu::Go(Page page, u64 now)
 +    {
 +        m_page = page;
@@ -4950,7 +5267,7 @@ index 0000000..ed3bb04
 +
 +    void Menu::Open(u64 now, bool back)
 +    {
-+        m_waiting = false;
++        m_waiting = m_straight = false;
 +        Refresh();
 +        if (!back) m_x = 0;
 +        if (!XMenuVisible(m_x)) m_x = XMenuMove(m_x, 0, 0, ~0u);        // early on the first buttons aren't there yet
@@ -5307,7 +5624,7 @@ index 0000000..ed3bb04
 +    Order Menu::PressParty(u32 keys, u64 now)
 +    {
 +        if (keys & KeyStart) return OpenGame(Entry::Pokemon);
-+        if (m_state.Page() == PartyPage::List && (keys & KeyB)) { Go(Page::X, now); return Order(); }
++        if (m_state.Page() == PartyPage::List && (keys & KeyB)) return Back(now);
 +        const Pk7 *mon = PartyMon(m_state.Cursor());
 +        PartyMenuInput in;
 +        in.count = (int)m_party.size();
@@ -5618,7 +5935,7 @@ index 0000000..ed3bb04
 +            m_note.clear();
 +            BagBuild();
 +        }
-+        else if (keys & KeyB) Go(Page::X, now);
++        else if (keys & KeyB) return Back(now);
 +        else if ((keys & KeyA) && count > 0)
 +        {
 +            m_bag = BagStage::Menu;
@@ -6942,7 +7259,7 @@ index d1b9306..2429a45 100644
  
      static std::string MonKey(const PartyMonView &m)
 diff --git a/plugin/Sources/Screens/SettingsMenuView.cpp b/plugin/Sources/Screens/SettingsMenuView.cpp
-index bb8f281..04ba876 100644
+index bb8f281..80788f3 100644
 --- a/plugin/Sources/Screens/SettingsMenuView.cpp
 +++ b/plugin/Sources/Screens/SettingsMenuView.cpp
 @@ -8,6 +8,7 @@
@@ -6953,17 +7270,18 @@ index bb8f281..04ba876 100644
  #include "UI/Design.hpp"
  #include "UI/Theme.hpp"
  
-@@ -115,6 +116,9 @@ namespace SettingsMenu
+@@ -115,6 +116,10 @@ namespace SettingsMenu
          case Row::LookSlowpoke: return TR("options.row.look_slowpoke", "Lavender Slowpoke", "Options row: shiny Slowpoke recolour. Max 22");
          case Row::Follower: return TR("options.row.following", "Following Pok\u00e9mon", "Options row: the party's first Pokemon walks behind the player. Max 22");
          case Row::Blur: return TR("settings.row.edge_blur", "Edge Blur", "Settings row (experimental): the game's blur at the screen edges. Max 22");
 +#if SD_GEN6
++        case Row::FieldPanel: return TR("gen6.row.field_panel", "Field Panel", "Settings row: the gem while walking. Max 22");
 +        case Row::HdBattle: return TR("gen6.row.hd_battle", "HD Battle Buttons", "Settings row (Alpha Sapphire). Max 22");
 +#endif
          case Row::Steady: return TR("settings.row.steady_player", "Steady Player at 60 FPS", "Settings row (experimental): the player moves at 30 Hz. Max 26");
          default: return "";
          }
-@@ -124,7 +128,14 @@ namespace SettingsMenu
+@@ -124,7 +129,14 @@ namespace SettingsMenu
      {
          switch (row)
          {
@@ -6978,7 +7296,7 @@ index bb8f281..04ba876 100644
          case Row::Font: return TR("settings.help.font", "Original is the game\u2019s own lettering. Nunito is rounder and easier to read on a big screen.", "Settings help card. Max 120");
          case Row::MenuSize: return TR("settings.help.menu_size", "The size of the X menu.", "Settings help card. Max 120");
          case Row::MenuMotion: return TR("settings.help.menu_motion", "Reduced opens every screen with a plain fade, no zoom or slide.", "Settings help card. Max 120");
-@@ -137,7 +148,8 @@ namespace SettingsMenu
+@@ -137,7 +149,8 @@ namespace SettingsMenu
          case Row::Layout: return TR("settings.help.battle_layout", "How the battle commands are laid out.", "Settings help card. Max 120");
          case Row::PartyBar: return TR("settings.help.party_bar", "When your party shows in battle: while choosing a command, always, or never.", "Settings help card. Max 120");
          case Row::OppParty: return TR("settings.help.opponent_party", "Show how many Pok\u00e9mon the other Trainer has left, and which have fainted.", "Settings help card. Max 120");
@@ -6988,25 +7306,28 @@ index bb8f281..04ba876 100644
          case Row::GameEffects: return TR("settings.help.battle_effects", "Move animations in battle.", "Settings help card (the game's own option). Max 120");
          case Row::GameBattleStyle: return TR("settings.help.battle_style", "Switch: you may swap Pok\u00e9mon when a foe faints. Set: you may not.", "Settings help card (the game's own option). Max 120");
          case Row::GameTextSpeed: return TR("settings.help.text_speed", "How fast text appears.", "Settings help card (the game's own option). Max 120");
-@@ -153,6 +165,9 @@ namespace SettingsMenu
+@@ -153,6 +166,10 @@ namespace SettingsMenu
              return TR("settings.help.look", "A recolour for this shiny Pok\u00e9mon.", "Settings help card. Max 120");
          case Row::Follower: return TR("settings.help.following", "Your first Pok\u00e9mon walks behind you. Still being worked on: it may clip through scenery. Tell us about bugs!", "Settings help card. Max 120");
          case Row::Blur: return TR("settings.help.edge_blur", "Turn off the game\u2019s blur at the edges of the screen.", "Settings help card. Max 120");
 +#if SD_GEN6
++        case Row::FieldPanel: return TR("gen6.help.field_panel", "A gem while you walk. Tap it for your party\u2019s HP, and for Pok\u00e9mon, Bag and Map.", "Settings help card. Max 120");
 +        case Row::HdBattle: return TR("gen6.help.hd_battle", "FIGHT, BAG, the moves and Mega Evolution over the battle. Off: the game\u2019s bottom screen in a window.", "Settings help card. Max 120");
 +#endif
          case Row::Steady: return TR("settings.help.steady_player", "Steady moves your character at 30 Hz to avoid small glitches at 60 FPS.", "Settings help card. Max 120");
          default: return "";
          }
-@@ -186,6 +201,7 @@ namespace SettingsMenu
+@@ -186,6 +203,9 @@ namespace SettingsMenu
          if (is("automatic")) return TR("options.value.automatic", "Automatic", "Options value (Party/Box). Game's word. Max 12");
          if (is("current")) return TR("settings.value.current", "Classic", "Settings value (Battle/UI Style): the earlier look. Max 12");
          if (is("alola_edge")) return TR("settings.value.alola_edge", "Alola Edge", "Settings value (Battle/UI Style): style name. Max 12");
++        if (is("panel_gem")) return TR("gen6.value.panel_gem", "Gem", "Settings value (Field Panel): only the button at first. Max 12");
++        if (is("panel_open")) return TR("gen6.value.panel_open", "Open", "Settings value (Field Panel): open from the start. Max 12");
 +        if (is("region")) return ByGame("", "Primal Sapphire", "Prism Gold");      // a name: the same in every language
          if (is("honeycomb")) return TR("settings.value.honeycomb", "Honeycomb", "Settings value (Battle/UI Style): style name. Max 12");
          if (is("original")) return TR("settings.value.original", "Original", "Settings value (Font): the game's lettering. Max 12");
          if (is("nunito")) return "Nunito";   // a font's name
-@@ -355,6 +371,7 @@ namespace SettingsMenu
+@@ -355,6 +375,7 @@ namespace SettingsMenu
      static std::string ScreensHeading(void) { return TR("settings.screens", "SCREENS IT CHANGES", "Help card heading under the style preview, capitals. Max 30"); }
      static std::string ScreensText(void)
      {
@@ -7014,7 +7335,7 @@ index bb8f281..04ba876 100644
          return TR("settings.screens.style", "Battle, X menu, Party, Summary, Bag, Pokédex, PC and these menus. Classic keeps the earlier look.",
                    "Help card: the screens Battle/UI Style changes. Max 110");
      }
-@@ -369,7 +386,7 @@ namespace SettingsMenu
+@@ -369,7 +390,7 @@ namespace SettingsMenu
          on.colour = Rgb(0xFF, 0xD8, 0x4A); off.colour = Rgb(0xFF, 0xFF, 0xFF, 0xD9);
          if (row == Row::UiStyle || row == Row::Font)
          {
@@ -7023,7 +7344,7 @@ index bb8f281..04ba876 100644
              const s32 gap = 20, cw = (w - gap * (n - 1)) / n, ch = row == Row::UiStyle ? 130 : 150;
              for (int i = 0; i < n; i++)
              {
-@@ -383,6 +400,7 @@ namespace SettingsMenu
+@@ -383,6 +404,7 @@ namespace SettingsMenu
                      {
                          const Rect line = R(x + i * (cw + gap) + 18, top + 20 + k * 34, cw - 60, 24);
                          const K::Look look = i == 2 ? K::Look::E : K::Look::D;
@@ -7031,7 +7352,7 @@ index bb8f281..04ba876 100644
                          if (i == 0) canvas.FillRoundRect(line, line.h / 2, k == 1 ? D::Gold : Rgb(0x22, 0x3A, 0x6A));
                          else K::RowPlate(canvas, look, line, k == 1, false);
                      }
-@@ -710,6 +728,7 @@ namespace SettingsMenu
+@@ -710,6 +732,7 @@ namespace SettingsMenu
          }
      }
  
@@ -7039,7 +7360,7 @@ index bb8f281..04ba876 100644
      static void DrawFooter(Canvas &canvas, const View &v, Tab tab)
      {
          using B = Theme::Button;
-@@ -722,12 +741,13 @@ namespace SettingsMenu
+@@ -722,12 +745,13 @@ namespace SettingsMenu
          const bool picks = tab == Tab::Quick || tab == Tab::Language;
          float x = (float)MX(M);
          const float y = (float)MY(FY);
@@ -7056,7 +7377,7 @@ index bb8f281..04ba876 100644
          K::HintChip(canvas, (float)MX(SAFE_R), y, touch);
      }
  
-@@ -1030,7 +1050,7 @@ namespace SettingsMenu
+@@ -1030,7 +1054,7 @@ namespace SettingsMenu
          const K::TextStyle off = [] { K::TextStyle s = K::TxValue(false); s.size = 21.f; s.colour = Rgb(0xFF, 0xFF, 0xFF, 0xD9); s.outline = Design::Outline::None; return s; }();
          if (row == Row::UiStyle || row == Row::Font)
          {
@@ -7065,7 +7386,7 @@ index bb8f281..04ba876 100644
              const float gap = row == Row::UiStyle ? 12.f : 20.f, cw = (w - gap * (n - 1)) / n, ch = row == Row::UiStyle ? 110.f : 150.f;
              for (int i = 0; i < n; i++)
              {
-@@ -1045,6 +1065,7 @@ namespace SettingsMenu
+@@ -1045,6 +1069,7 @@ namespace SettingsMenu
                      {
                          const Rect line = RB(fx + 14, top + 16 + k * 28, cw - 46, 20);
                          const K::Look look = i == 2 ? K::Look::E : K::Look::D;
@@ -7073,7 +7394,7 @@ index bb8f281..04ba876 100644
                          if (i == 0) canvas.FillRoundRect(line, line.h / 2, k == 1 ? D::Gold : Rgb(0x22, 0x3A, 0x6A));
                          else K::RowPlate(canvas, look, line, k == 1, false);
                      }
-@@ -1346,12 +1367,13 @@ namespace SettingsMenu
+@@ -1346,12 +1371,13 @@ namespace SettingsMenu
          const bool picks = tab == Tab::Quick || tab == Tab::Language;
          float x = BX(688);
          const float y = BY(958 + dy);
@@ -7090,7 +7411,7 @@ index bb8f281..04ba876 100644
          K::HintChip(canvas, BX(1872), y, touch);
      }
  
-@@ -1465,7 +1487,8 @@ namespace SettingsMenu
+@@ -1465,7 +1491,8 @@ namespace SettingsMenu
          if (BloomLook(v)) { DrawBloom(canvas, v); return; }
          // The field stays behind, darkened (mockup .fieldshade). Options opens over the game's own
          // Options screen, whose help text read through half a shade: near-opaque there.
@@ -7475,7 +7796,7 @@ index 6cd6006..d902b00 100644
  
      const char *PartyBarName(PartyBarMode mode)
 diff --git a/plugin/Sources/SettingsMenu.cpp b/plugin/Sources/SettingsMenu.cpp
-index 03387da..b1641aa 100644
+index 03387da..028b7e2 100644
 --- a/plugin/Sources/SettingsMenu.cpp
 +++ b/plugin/Sources/SettingsMenu.cpp
 @@ -10,7 +10,7 @@ namespace SettingsMenu
@@ -7501,17 +7822,18 @@ index 03387da..b1641aa 100644
          { Row::Instant, "instant_text", "speed", "instant_text", 2, { "off", "on" }, { "off", "on" }, 0, A::Live, 0 },
          { Row::Skip, "cutscene_skip", "display", "cutscene_skip", 3, { "hold", "press", "off" }, { "hold", "press", "off" }, 0, A::Live, 0 },
          { Row::GameButtonMode, "button_mode", nullptr, nullptr, 2, { "default", "l_is_a" }, {}, FlagGame, A::OnConfirm, 3 },
-@@ -49,6 +49,9 @@ namespace SettingsMenu
+@@ -49,6 +49,10 @@ namespace SettingsMenu
          { Row::Follower, "following", "display", "follower", 2, { "off", "on" }, { "off", "on" }, FlagExperimental, A::Live, 0 },
          { Row::Blur, "edge_blur", "display", "edge_blur", 2, { "on", "off" }, { "on", "off" }, FlagExperimental, A::Live, 0 },
          { Row::Steady, "steady_player", "display", "fps60_player", 2, { "smooth", "steady" }, { "smooth", "steady" }, FlagExperimental, A::Live, 0 },
 +#if SD_GEN6
 +        { Row::HdBattle, "hd_battle", "battle", "hd_battle", 2, { "off", "on" }, { "off", "on" }, 0, A::Live, 0 },
++        { Row::FieldPanel, "field_panel", "display", "field_panel", 3, { "off", "panel_gem", "panel_open" }, { "off", "gem", "open" }, 0, A::Live, 0 },
 +#endif
      };
  
      void (*g_apply)(Row row, int value) = nullptr;
-@@ -65,7 +68,8 @@ namespace SettingsMenu
+@@ -65,7 +69,8 @@ namespace SettingsMenu
      {
          std::vector<Tab> t;
          if (menu == Menu::Stars) t.push_back(Tab::Quick);
@@ -7521,14 +7843,14 @@ index 03387da..b1641aa 100644
          return t;
      }
  
-@@ -86,6 +90,14 @@ namespace SettingsMenu
+@@ -86,6 +91,14 @@ namespace SettingsMenu
              out.push_back({ false, r, nullptr });
          };
          auto head = [&](const char *g) { out.push_back({ true, Row::Count, g }); };
 +#if SD_GEN6
 +        // Only what Alpha Sapphire has.
 +        (void)head;
-+        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::MenuMotion, Row::Glyphs }) row(r);
++        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::FieldPanel, Row::MenuMotion, Row::Glyphs }) row(r);
 +        else if (tab == Tab::Battle) for (Row r : { Row::HdBattle, Row::Speed, Row::GameEffects, Row::GameBattleStyle }) row(r);
 +        else if (tab == Tab::Gameplay) for (Row r : { Row::Instant, Row::GameTextSpeed }) row(r);
 +        return out;
@@ -7536,7 +7858,7 @@ index 03387da..b1641aa 100644
          switch (tab)
          {
          case Tab::Display:
-@@ -121,7 +133,7 @@ namespace SettingsMenu
+@@ -121,7 +134,7 @@ namespace SettingsMenu
      {
          switch (row)
          {
@@ -7545,7 +7867,7 @@ index 03387da..b1641aa 100644
          case Row::Font: return s.gameFont ? 0 : 1;   // the list reads Original, Nunito
          case Row::MenuSize: return (int)s.menuSize;
          case Row::MenuMotion: return s.menuMotion <= 2 ? s.menuMotion : 0;   // 0 full, 1 reduced, 2 off
-@@ -357,7 +369,7 @@ namespace SettingsMenu
+@@ -357,7 +370,7 @@ namespace SettingsMenu
              if (next != cur) { res.did = Did::Changed; res.row = row; res.value = next; }
              return res;
          }
@@ -73424,10 +73746,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..2462d9f
+index 0000000..b96b6b3
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,157 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -73462,6 +73784,13 @@ index 0000000..2462d9f
 +
 +**Not in HD: the region map, the Trainer Card, shops, text boxes, the keyboard, PokeNav, targets in double battles.** `DllBattle = panel` under
 +`[scenes]` in the ini gives the battle its old window back.
++
++## The field panel
++
++`Gen6Dock.hpp`: a gem at the top left while the player walks (Options, Field Panel: off, gem, open). A tap opens the party's HP
++(read twice a second; a read that fails keeps the last one) and three signs: Pokemon, Bag, Map. A sign presses X for the player
++and `Menu::OpenTo` turns to the page; B there leaves the X menu (`Menu::Back`). It shows only in `DllField` with no event of the X
++menu, no window and no saving. It doesn't know yet when somebody talks: the sign's X does nothing then and is forgotten.
 +
 +## How it talks to the game
 +
@@ -73675,7 +74004,7 @@ index 0000000..c354f9e
 +Compatibility: Any
 +MemorySize: 10MiB
 diff --git a/plugin/tests/Makefile b/plugin/tests/Makefile
-index 0f080de..a14011b 100644
+index 0f080de..e1763ac 100644
 --- a/plugin/tests/Makefile
 +++ b/plugin/tests/Makefile
 @@ -1394,3 +1394,34 @@ $(OUT)/save_report.inc: cut.py ../Sources/QuickSave.cpp
@@ -73686,7 +74015,7 @@ index 0f080de..a14011b 100644
 +# Pokemon Alpha Sapphire's build (SD_GEN6, docs/ALPHA-SAPPHIRE.md): `make -C tests gen6`. Not part of the Ultra Sun run:
 +# the shared screens are compiled with its switch, into objects of their own.
 +G6_SRCS := $(filter-out icon_service_stub.cpp lang_stub.cpp,$(sort $(UI_SRCS) $(SSTY_SRCS) $(BSTY_SRCS) $(PCSTY_SRCS) $(DSTY_SRCS) $(XSTY_SRCS) \
-+  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Lang.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp)))
++  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Lang.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp)))
 +G6_OBJS := $(patsubst ../Sources/%.cpp,$(OUT)/gen6/%.o,$(G6_SRCS))
 +$(OUT)/gen6/%.o: ../Sources/%.cpp $(wildcard ../Includes/*.hpp ../Includes/Screens/*.hpp ../Includes/UI/*.hpp ../Includes/UI/Region*.inc)
 +	@mkdir -p $(dir $@)
@@ -74095,10 +74424,10 @@ index 0000000..4df5f0c
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..28d7ea6
+index 0000000..c2972ca
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,852 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -74113,6 +74442,7 @@ index 0000000..28d7ea6
 +#include "Lang.hpp"
 +#include "Gen6Finger.hpp"
 +#include "Gen6Battle.hpp"
++#include "Gen6Dock.hpp"
 +#include "Gen6Menu.hpp"
 +#include "Gen6Speed.hpp"
 +#include "SettingsFile.hpp"
@@ -74305,6 +74635,43 @@ index 0000000..28d7ea6
 +    Host::App(true, true);
 +    u64 now = 100000;
 +    const auto choose = [&](const char *name) { h.menu.Open(now, false); G::Order got; const UI::Rect r = XMenuCellRect(XMenuFind(name)); h.Draw(now); got = h.menu.Tap(r.x + r.w / 2, r.y + r.h / 2, now); return got; };
++    {   // The field panel: the gem, live HP, and where each sign leads; only its own places take a finger.
++        const Settings had = GetSettings();
++        Settings s = had; s.uiStyle = UiStyle::Region; SetSettings(s); Host::App(true, true);
++        std::map<u32, u8> live;      // the game goes on under it
++        bool open = true; int reads = 0;
++        const G::MemRead look = [&](u32 a, void *d, u32 n) { reads++; if (!open) return false; if (!h.mem.Read(a, d, n)) return false; for (u32 i = 0; i < n; i++) { const auto f = live.find(a + i); if (f != live.end()) ((u8 *)d)[i] = f->second; } return true; };
++        G::Dock dock; G::Pictures none; dock.Setup(look, &h.text, none);
++        using D = G::Dock; u64 t = 1000;
++        const auto frames = [&](bool free, int n) { while (n--) { t += 16; dock.Step(free, t); } };
++        const auto lists = [&] { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, UI::Rect{ 0, 0, 400, 240 }, 0); UI::Canvas cv(sf); cv.SetRecord(slot); dock.Draw(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++        const auto says = [&](const std::string &what) { const std::vector<u8> l = lists(); for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
++        frames(true, 10); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); frames(true, 20); CHECK(dock.Shown() && !dock.Open());
++        CHECK(!says("151/173") && dock.Tap(200, 120, t) == D::Hit::None && dock.Tap(40, 90, t) == D::Hit::None && !dock.Open());
++        CHECK(dock.Tap(16, 42, t) == D::Hit::Gem && dock.Open() && dock.Moving(t) && dock.Team().size() == 6); t += 2000;
++        CHECK(!dock.Moving(t) && dock.Team()[0].name == "Marshy" && dock.Team()[0].hp == 151 && dock.Team()[3].hp == 0 && dock.Team()[5].egg);
++        CHECK(says("Marshy") && says("151/173") && says("62/131") && says("0/124") && says("PSN") && says("Egg") && says("Map"));
++        // Every finger: the three signs, the team for the Party, the gem, nothing in the middle of the picture.
++        { int hits[5] = {}; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) { D copy = dock; const D::Hit hit = copy.Tap(x, y, t); hits[(int)hit]++; CHECK(hit == D::Hit::None || x < 92); }
++          CHECK(hits[(int)D::Hit::Gem] > 300 && hits[(int)D::Hit::Bag] > 400 && hits[(int)D::Hit::Map] > 400 && hits[(int)D::Hit::Party] > 4000); }
++        // Nothing is read while it is closed or something else is up; a read that fails keeps what it had.
++        u32 was = dock.Version(); frames(true, 200); CHECK(dock.Version() == was);
++        open = false; frames(true, 200); CHECK(dock.Team().size() == 6 && dock.Version() == was); open = true;
++        { std::mt19937 r(5); for (int round = 0; round < 400; round++) { live.clear(); for (const auto &m : h.mem.rs) for (int i = 0; i < 40; i++) live[m.at + r() % (u32)m.d.size()] = (u8)r(); frames(true, 31); for (const D::Mon &m : dock.Team()) CHECK(m.egg || (m.hp <= m.max && m.max > 0)); if (round % 20 == 0) lists(); } live.clear(); frames(true, 31); CHECK(dock.Team()[0].hp == 151); }
++        frames(false, 1); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); reads = 0; frames(false, 200); CHECK(reads == 0);
++        frames(true, 30); CHECK(dock.Shown() && dock.Open()); dock.Tap(16, 42, t); CHECK(!dock.Open()); t += 2000; reads = 0; frames(true, 200); CHECK(reads == 0);
++        dock.Set(D::Mode::Off); frames(true, 60); CHECK(!dock.Shown()); dock.Set(D::Mode::Open); frames(true, 60); CHECK(dock.Shown() && dock.Open() && says("151/173"));
++        // Straight to a page, and with one B out again; opened with X, B still leads to the X menu.
++        for (const char *name : { "pokemon", "bag" })
++        {
++            h.menu.Close(); now += 5000; CHECK(h.menu.OpenTo(name, now).kind == G::Order::None && h.menu.Now() == (name[0] == 'p' ? G::Page::Party : G::Page::Bag));
++            now += 2000; h.Draw(now); CHECK(h.menu.Press(K::B, now).kind == G::Order::Leave && h.menu.Waiting());
++            h.menu.Close(); CHECK(choose(name).kind == G::Order::None); CHECK(h.menu.Press(K::B, now).kind == G::Order::None && h.menu.Now() == G::Page::X);
++        }
++        h.menu.Close(); CHECK(h.menu.OpenTo("map", now).kind == G::Order::Map && h.menu.Waiting()); h.menu.Close();
++        CHECK(h.menu.OpenTo("no such thing", now).kind == G::Order::None && h.menu.Now() == G::Page::X && h.menu.Press(K::B, now).kind == G::Order::Leave); h.menu.Close();
++        SetSettings(had); Host::App(true, true);
++    }
 +    {   // The Summary's EVs and IVs: X on the Stats page of Alola Edge's shapes, each number under its own stat.
 +        const Settings had = GetSettings();
 +        const std::vector<Pk7> team = G::ReadParty(read, at);
@@ -74708,10 +75075,10 @@ index 0000000..28d7ea6
 +        static Host h2; Host &h1 = h; CHECK(h2.Start((dir + "/gen6.img").c_str(), (dir + "/gen6.romfs").c_str())); Host &h = h2;
 +        namespace S = SettingsMenu;
 +        Settings keep = GetSettings(), mine; SetSettings(mine);
-+        int hd = 1; std::vector<std::pair<S::Row, int>> set;
++        int hd = 1, panel = 1; std::vector<std::pair<S::Row, int>> set;
 +        const G::MemRead mr = [&](u32 at, void *dst, u32 n) { return h.mem.Read(at, dst, n); };
-+        G::Choices c; c.get = [&](S::Row r) { return r == S::Row::HdBattle ? hd : S::Get(GetSettings(), r); };
-+        c.set = [&](S::Row r, int v) { set.push_back({ r, v }); if (r == S::Row::HdBattle) hd = v; else { Settings s = GetSettings(); CHECK(S::Set(s, r, v)); SetSettings(s); } };
++        G::Choices c; c.get = [&](S::Row r) { return r == S::Row::HdBattle ? hd : r == S::Row::FieldPanel ? panel : S::Get(GetSettings(), r); };
++        c.set = [&](S::Row r, int v) { set.push_back({ r, v }); if (r == S::Row::HdBattle) hd = v; else if (r == S::Row::FieldPanel) panel = v; else { Settings s = GetSettings(); CHECK(S::Set(s, r, v)); SetSettings(s); } };
 +        G::Pictures none; h.menu.Setup(mr, &h.text, none, c);
 +        const G::Where at = G::Locate(mr); const G::Config was = G::ReadConfig(mr, at);
 +        CHECK(was.read && was.value[0] == 1 && was.value[1] == 0 && was.value[2] == 0);
@@ -74745,7 +75112,7 @@ index 0000000..28d7ea6
 +                h.menu.Press(K::R, now);
 +            }
 +            CHECK(asked == 7); std::vector<int> seen(S::RowCount); for (auto &x : set) seen[(int)x.first]++;
-+            for (S::Row r : { S::Row::UiStyle, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
++            for (S::Row r : { S::Row::UiStyle, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::FieldPanel, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
 +            // Every tab and every value by finger.
 +            s = GetSettings(); s.uiStyle = (UiStyle)style; SetSettings(s); set.clear(); h.menu.Press(K::L, now); h.menu.Press(K::L, now);
 +            for (int y = 2; y < 240; y += 5) for (int x = 2; x < 400; x += 7) { const G::Order o = h.menu.Tap(x, y, now); if (h.menu.Waiting()) h.menu.Done(o, true, now); if (h.menu.Now() != G::Page::Options) { CHECK(o.kind == G::Order::None || o.kind == G::Order::Open); h.menu.Open(now, true); break; } }
@@ -74915,7 +75282,7 @@ index 0000000..28d7ea6
 +}
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..ae98a17
+index 0000000..fc2cf64
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -74939,8 +75306,8 @@ index 0000000..ae98a17
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.5.1", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.3.1", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.6.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.4.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
