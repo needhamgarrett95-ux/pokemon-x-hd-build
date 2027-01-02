@@ -22,10 +22,10 @@ index 2f9cf51..04af5eb 100644
  }
 diff --git a/plugin/Includes/Gen6.hpp b/plugin/Includes/Gen6.hpp
 new file mode 100644
-index 0000000..a924c8f
+index 0000000..dc92798
 --- /dev/null
 +++ b/plugin/Includes/Gen6.hpp
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,413 @@
 +#pragma once
 +
 +// Pokemon Alpha Sapphire and Pokemon X (cartridge versions; Target.hpp says which): where the game keeps what the HD menus show,
@@ -208,6 +208,7 @@ index 0000000..a924c8f
 +        u16 place = 0xFFFF;     // line of the place names; 0xFFFF none
 +    };
 +    Trainer ReadTrainer(const MemRead &read, const Where &at);
++    bool PlaceLine(const MemRead &read, const Where &at, u16 &place);      // the place name's line alone
 +
 +    // The game's own pocket numbers.
 +    enum class Pocket : u8 { Items, Medicine, TMs, Berries, KeyItems, Count };
@@ -820,13 +821,13 @@ index 0000000..2680d9b
 +}
 diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
 new file mode 100644
-index 0000000..26bde5d
+index 0000000..bd8ba3a
 --- /dev/null
 +++ b/plugin/Includes/Gen6Dock.hpp
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,81 @@
 +#pragma once
 +
-+// The field panel: a gem at the top left while the player walks. A tap opens the party's HP, live, with three signs that go
++// The field panel: a small map of where the player is, while he walks (Gen6Map.hpp, MiniMap). A tap on it opens the party's HP, live, with three signs that go
 +// straight to Pokemon, the Bag and the map (Gen6Main.cpp presses X for the player and turns to that page). It only reads,
 +// and only the finger on its own places is its. Pure, as Gen6Menu.hpp: tests/gen6_menu_test.cpp runs it on the PC.
 +
@@ -834,6 +835,7 @@ index 0000000..26bde5d
 +#include <vector>
 +
 +#include "Gen6.hpp"
++#include "Gen6Map.hpp"
 +#include "Gen6Menu.hpp"
 +
 +namespace OneScreen
@@ -867,6 +869,7 @@ index 0000000..26bde5d
 +        bool Open(void) const { return m_open; }
 +        // A finger on the picture, in screen pixels. Gem turns the panel; the others are for the caller.
 +        Hit Tap(int x, int y, u64 now);
++        bool Turn(u64 now);         // a tap on the gem by other means: opens or closes the panel, without a mark
 +        // For a controller: `turn` (ZR) opens the panel with a mark on its first sign, or closes it. Then Left and Right move the
 +        // mark, A (the returned sign) chooses, B closes. `keys`: PartyKey bits, new presses. While Marked the caller keeps the
 +        // D-pad, the stick, A and B from the game.
@@ -875,8 +878,9 @@ index 0000000..26bde5d
 +
 +        // Its corner of the 400 x 240 picture. Never as large as 360 x 200: the app takes such a layer for a menu and puts an
 +        // almost black sheet over the game behind it (UI/SplitLayer.hpp; seen on the phone, 1 Jan 2027).
-+        static UI::Rect Area(void) { return UI::Rect{ 0, 0, 160, 180 }; }
++        static UI::Rect Area(void);
 +        u32 Version(void) const { return m_version; }
++        static const u32 SignFor = 4000;        // ms the gem keeps out of the way of the place's name
 +        bool Moving(u64 now) const { return m_shown && m_turnAt != 0 && now < m_turnAt + 400; }
 +        void Draw(UI::Canvas &canvas, u64 now) const;
 +        const std::vector<Mon> &Team(void) const { return m_team; }
@@ -891,7 +895,12 @@ index 0000000..26bde5d
 +        Mode m_mode = Mode::Button;
 +        bool m_shown = false, m_open = false, m_before = false;      // m_before: it was open when the mark came
 +        int m_mark = -1;
-+        u32 m_version = 0, m_free = 0, m_age = 0;
++        int m_spot = -1;
++        MiniMap::Spot m_here;       // the last place the map has
++        u16 m_place = 0;
++        u64 m_signAt = 0;           // a new place: its name is up, where the gem would be
++        bool m_signed = false;
++        u32 m_version = 0, m_free = 0, m_age = 0, m_look = 0;
 +        u64 m_turnAt = 0;
 +        std::vector<Mon> m_team;
 +    };
@@ -1201,10 +1210,10 @@ index 0000000..243f7d0
 +}
 diff --git a/plugin/Includes/Gen6Map.hpp b/plugin/Includes/Gen6Map.hpp
 new file mode 100644
-index 0000000..52d93fd
+index 0000000..b57f4ad
 --- /dev/null
 +++ b/plugin/Includes/Gen6Map.hpp
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,136 @@
 +#pragma once
 +
 +// The region's map (DllTownmap.cro: the X menu's Map, and Fly) in HD. The map itself is the game's own, live: the app shows the
@@ -1303,6 +1312,16 @@ index 0000000..52d93fd
 +        bool m_had = false, m_there = false;
 +    };
 +
++    // The region round one place, small: the panel while walking (Gen6Dock.hpp). It knows the place by its name's line, not
++    // where in it the player stands: on a road the whole road is lit, with the mark at its middle.
++    namespace MiniMap
++    {
++        struct Spot { int place = -1; float x = 0, y = 0; };
++        bool Find(u16 line, Spot &out);     // false: a place the map doesn't have
++        // In the window x, y, w, h of the pen; `unit` px for a unit of the map. Without a place: the region's middle.
++        void Draw(const UI::Plate::Pen &pen, float x, float y, float w, float h, float unit, const Spot &you);
++    }
++
 +    class MapPage
 +    {
 +    public:
@@ -1333,10 +1352,10 @@ index 0000000..52d93fd
 +}
 diff --git a/plugin/Includes/Gen6MapArt.inc b/plugin/Includes/Gen6MapArt.inc
 new file mode 100644
-index 0000000..f13aa62
+index 0000000..2c99063
 --- /dev/null
 +++ b/plugin/Includes/Gen6MapArt.inc
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,107 @@
 +// The regions' maps. Places, by the names their panes have, and what each is: R road, S sea lane, A open sea, L landmark, T town, C Lumiose.
 +#ifdef SD_MAP_PLACES
 +#if SD_GEN6 == 1
@@ -1424,6 +1443,24 @@ index 0000000..f13aa62
 +{ 38, 75, 3, 75, 28 }, 
 +{ 23, 37, 3, 75, 3 }, 
 +{ 37, 62, 3, 62, -6 }, 
++#endif
++#endif
++#ifdef SD_MAP_AT
++// Where the places lie (x, y, w, h about the region's middle, y up), in the order above.
++#if SD_GEN6 == 1
++{ 92, 57, 33, 44 }, { 124, 65, 33, 28 }, { 92, 13, 33, 44 }, { 124, 13, 33, 44 }, { -150, -37, 11, 33 }, { -140, -59, 33, 11 }, { -106, -69, 33, 11 }, { -79, -69, 22, 11 }, { -62, -59, 11, 33 }, { 28, 46, 22, 22 }, { 126, -15, 28, 11 }, { 130, -25, 22, 11 }, { 102, -25, 33, 11 }, { 70, -25, 33, 11 }, { 26, -25, 33, 11 }, { -8, -25, 33, 11 }, { -40, -25, 33, 11 }, { -106, -25, 11, 11 }, { -123, -15, 22, 11 }, { -90, -3, 44, 11 }, { -150, 2, 11, 44 }, { -62, 2, 11, 44 }, { -62, 68, 11, 66 }, { -79, 51, 22, 12 }, { -90, 95, 44, 11 }, { -132, 85, 15, 33 }, { -150, 63, 11, 33 }, { -123, 41, 44, 11 }, { -84, 29, 33, 11 }, { -35, 29, 22, 11 }, { -30, 68, 11, 66 }, { -8, 79, 11, 44 }, { 26, 63, 55, 11 }, { 9, 29, 66, 11 }, { 20, 73, 11, 12 }, { -144, 73, 16, 11 }, { -106, 41, 11, 12 }, { -140, -69, 12, 11 }, { -156, 11, 11, 14 }, { -78, 63, 11, 11 }, { -90, 63, 12, 11 }, { -90, 75, 11, 12 }, { 34, 43, 11, 11 }, { 116, -14, 11, 11 }, { 70, 19, 11, 11 }, { 146, -2, 11, 12 }, { 132, 61, 11, 11 }, { -52, 17, 11, 12 }, { -80, -58, 11, 13 }, { 72, -14, 11, 13 }, { 70, 3, 11, 11 }, { 135, -37, 11, 13 }, { 220, 115, 11, 11 }, { 91, -14, 11, 13 }, { 96, -49, 11, 11 }, { -11, -65, 11, 11 }, { -106, -37, 11, 11 }, { -106, -15, 11, 11 }, { -128, -69, 12, 11 }, { -95, 51, 11, 13 }, { -118, 95, 13, 11 }, { -106, 29, 11, 12 }, { 48, -25, 11, 11 }, { -140, -15, 11, 11 }, { -62, -31, 11, 22 }, { -57, 29, 22, 12 }, { -150, 35, 11, 22 }, { -18, 95, 11, 11 }, { 64, 63, 22, 11 }, { 119, 45, 22, 11 }, { 86, 3, 11, 11 }, { 146, -15, 11, 13 }, { 146, 10, 11, 13 },
++#endif
++#if SD_GEN6 == 2
++{ -64, 70, 10, 20 }, { 52, -48, 15, 9 }, { 52, -25, 15, 8 }, { 43, -7, 12, 7 }, { 24, 18, 13, 24 }, { -14, 16, 13, 24 }, { -49, 14, 10, 30 }, { -60, -1, 42, 10 }, { -96, -20, 12, 21 }, { -66, -39, 32, 10 }, { -118, 10, 10, 18 }, { -126, 29, 7, 10 }, { -82, 51, 23, 10 }, { -25, 50, 30, 10 }, { 5, 72, 10, 30 }, { 33, 77, 10, 50 }, { 36, 50, 30, 10 }, { 190, -30, 10, 10 }, { 90, 49, 45, 10 }, { 130, 32, 10, 12 }, { 125, 13, 10, 18 }, { 105, -19, 10, 25 }, { 92, 4, 20, 10 }, { 57, 3, 20, 10 }, { 52, -15, 15, 11 }, { 5, 42, 30, 30 }, { -89, 0, 12, 10 }, { -44, -38, 12, 12 }, { 190, -35, 11, 11 }, { -120, 36, 10, 15 }, { -80, 82, 11, 11 }, { -37, 35, 10, 10 }, { 5, 109, 11, 11 }, { 30, 66, 12, 12 }, { 72, 72, 12, 12 }, { 147, 41, 12, 12 }, { 98, -38, 12, 12 }, { 62, -6, 12, 12 }, { 75, 5, 12, 20 }, { 52, -60, 15, 14 }, { 52, -36, 15, 14 }, { 37, 1, 13, 13 }, { -29, -1, 15, 14 }, { -104, 0, 18, 18 }, { -88, -39, 12, 12 }, { -131, 20, 12, 12 }, { -112, 44, 12, 15 }, { -50, 57, 18, 18 }, { 5, 95, 16, 16 }, { 59, 57, 14, 14 }, { 121, 40, 16, 16 }, { 138, 24, 13, 13 }, { 111, 3, 16, 16 }, { 75, 28, 12, 12 }, { 80, -74, 18, 15 }, { 6, 42, 30, 10 },
++#endif
++#endif
++#ifdef SD_MAP_LINES
++// A place name's line in the games' own list (the same list in both), and the place on the map it is at or beside.
++#if SD_GEN6 == 1
++{ 170, 56 }, { 172, 57 }, { 174, 58 }, { 176, 59 }, { 178, 60 }, { 180, 61 }, { 182, 62 }, { 184, 63 }, { 186, 64 }, { 188, 65 }, { 190, 66 }, { 192, 67 }, { 194, 68 }, { 196, 69 }, { 198, 70 }, { 200, 71 }, { 202, 72 }, { 204, 17 }, { 206, 18 }, { 208, 19 }, { 210, 20 }, { 212, 4 }, { 214, 5 }, { 216, 6 }, { 218, 7 }, { 220, 8 }, { 222, 21 }, { 224, 22 }, { 226, 23 }, { 228, 24 }, { 230, 25 }, { 232, 26 }, { 234, 27 }, { 236, 28 }, { 238, 29 }, { 240, 30 }, { 242, 31 }, { 244, 32 }, { 246, 9 }, { 248, 33 }, { 250, 0 }, { 252, 1 }, { 254, 2 }, { 256, 3 }, { 258, 10 }, { 260, 11 }, { 262, 12 }, { 264, 13 }, { 266, 14 }, { 268, 15 }, { 270, 16 }, { 272, 35 }, { 274, 36 }, { 278, 22 }, { 280, 37 }, { 282, 38 }, { 284, 41 }, { 286, 40 }, { 288, 39 }, { 290, 42 }, { 292, 68 }, { 294, 43 }, { 296, 70 }, { 298, 45 }, { 300, 46 }, { 302, 47 }, { 304, 48 }, { 306, 4 }, { 308, 31 }, { 310, 15 }, { 312, 31 }, { 314, 41 }, { 316, 49 }, { 318, 54 }, { 320, 55 }, { 324, 34 },
++#endif
++#if SD_GEN6 == 2
++{ 6, 39 }, { 8, 1 }, { 10, 40 }, { 12, 2 }, { 14, 24 }, { 16, 3 }, { 18, 41 }, { 20, 4 }, { 22, 55 }, { 24, 55 }, { 26, 55 }, { 28, 5 }, { 30, 42 }, { 32, 42 }, { 34, 6 }, { 36, 31 }, { 38, 7 }, { 40, 43 }, { 42, 8 }, { 44, 44 }, { 46, 9 }, { 48, 7 }, { 50, 10 }, { 52, 45 }, { 54, 11 }, { 56, 29 }, { 58, 46 }, { 60, 46 }, { 62, 12 }, { 64, 47 }, { 66, 13 }, { 68, 14 }, { 70, 48 }, { 72, 32 }, { 74, 16 }, { 76, 49 }, { 78, 15 }, { 82, 34 }, { 84, 18 }, { 86, 50 }, { 88, 19 }, { 90, 51 }, { 92, 20 }, { 94, 52 }, { 96, 21 }, { 98, 36 }, { 100, 22 }, { 102, 23 }, { 104, 38 }, { 106, 53 }, { 108, 54 }, { 110, 54 }, { 112, 0 }, { 114, 49 }, { 116, 51 }, { 118, 44 }, { 120, 55 }, { 122, 46 }, { 124, 47 }, { 126, 48 }, { 128, 50 }, { 130, 52 }, { 132, 27 }, { 134, 26 }, { 136, 13 }, { 138, 45 }, { 140, 35 }, { 142, 33 }, { 146, 30 }, { 148, 54 }, { 150, 53 }, { 152, 53 }, { 154, 53 }, { 156, 53 }, { 158, 53 }, { 160, 53 }, { 162, 55 }, { 164, 54 }, { 166, 44 }, { 168, 36 },
 +#endif
 +#endif
 diff --git a/plugin/Includes/Gen6Menu.hpp b/plugin/Includes/Gen6Menu.hpp
@@ -2442,10 +2479,10 @@ index e34372a..a6332c8 100644
  
      // Another look for the docked menu: while `on`, its places, moves and drawing replace the dock's.
 diff --git a/plugin/Includes/Settings.hpp b/plugin/Includes/Settings.hpp
-index 5f0f44f..d0a19dc 100644
+index 5f0f44f..88bd2d1 100644
 --- a/plugin/Includes/Settings.hpp
 +++ b/plugin/Includes/Settings.hpp
-@@ -71,8 +71,10 @@ namespace OneScreen
+@@ -71,14 +71,17 @@ namespace OneScreen
      // Battle/UI Style ([battle] ui_style): the look of the redesigned screens. Current keeps today's
      // look; AlolaEdge is style D, Honeycomb style E (UI/StyleD.hpp). Only the screens built from the
      // D/E mockups read it (the switch prompt).
@@ -2458,7 +2495,22 @@ index 5f0f44f..d0a19dc 100644
  
      enum class BattleSpeed : uint8_t { Normal, Fast, Instant };
      bool ParseBattleSpeed(const std::string &value, BattleSpeed &out);
-@@ -138,6 +140,7 @@ namespace OneScreen
+     const char *BattleSpeedName(BattleSpeed speed);
+     const char *BattleSpeedTitle(BattleSpeed speed);
+ 
++    enum class PanelSpot : int { Top, Corner, Bottom };     // right of the phone's L and ZL; top left; bottom left (a PC)
+     struct Settings
+     {
+         bool         setupShown = false;                // the first-time setup was there (Play or Skip): it never comes by itself again
+@@ -105,6 +108,7 @@ namespace OneScreen
+         bool         fps60PlayerSteady = false;        // fps60_player = steady: the player's limbs at 30 Hz too (no 60 fps glitches)
+         bool         fps60 = true;                     // Stars Deluxe: 60 fps while free-roaming (needs the
+                                                        // emulator's CPU clock at 200%, the app's default)
++        PanelSpot    panelSpot = PanelSpot::Corner;    // Gen 6, panel_spot: where the small map while walking is
+         bool         outlines = false;                 // Stars Deluxe: the game's black model edge lines (off: removed)
+         float        aspect = 16.0f / 9.0f;            // Stars Deluxe: 16:9 by default (0: original camera)
+         BattleLayout battleLayout = BattleLayout::Bar;   // Stars Deluxe: compact command strip
+@@ -138,6 +142,7 @@ namespace OneScreen
          // The menus' ui_style and [battle] ui_style are one key and this one field
          // (same 0 / 1 / 2 values); the Options row and the battle screens both read it.
          UiStyle      uiStyle = UiStyle::AlolaEdge;      // ui_style: d (alola_edge, the default), honeycomb (e) or current
@@ -2467,10 +2519,10 @@ index 5f0f44f..d0a19dc 100644
          bool         switchPrompt = false;              // switch_prompt: the HD "Will you switch your Pokemon?" (off until tested on a device)
          // [battle] fast_input (the HD battle menu taps the game's menu as soon as it
 diff --git a/plugin/Includes/SettingsMenu.hpp b/plugin/Includes/SettingsMenu.hpp
-index d831384..cb861e9 100644
+index d831384..8d52918 100644
 --- a/plugin/Includes/SettingsMenu.hpp
 +++ b/plugin/Includes/SettingsMenu.hpp
-@@ -35,6 +35,11 @@ namespace SettingsMenu
+@@ -35,6 +35,12 @@ namespace SettingsMenu
          LookOnix, LookGengar, LookDragonite, LookGarchomp, LookSlowpoke,
          Follower,
          Blur, Steady,
@@ -2478,11 +2530,12 @@ index d831384..cb861e9 100644
 +        HdBattle,       // Alpha Sapphire: our battle buttons, or its bottom screen in the window
 +        TextBoxes,      // the field's text boxes and choices: the game's or HD (Gen6Talk.hpp)
 +        FieldPanel,     // the gem while walking: the party's HP and three shortcuts (Gen6Dock.hpp)
++        PanelSpot,      // where it is: right of the phone's L and ZL, in the corner, or at the bottom
 +#endif
          Count
      };
      constexpr int RowCount = (int)Row::Count;
-@@ -70,8 +75,20 @@ namespace SettingsMenu
+@@ -70,8 +76,20 @@ namespace SettingsMenu
  
      // Every row, in Row order.
      const RowDef &Def(Row row);
@@ -2905,7 +2958,7 @@ index 0000000..8be6a35
 +    { 0xFF9AD8, 0xFFC595, 0xC7FFDE },
 +    { 0xFFE8F6, 0xFFF2E7, 0xF2FFF7 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..98d823b 100644
+index 2fd9395..e449455 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2919,11 +2972,11 @@ index 2fd9395..98d823b 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.17.2
++SAPPHIRE_VERSION ?= 0.18.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.15.2
++SAPPHIRE_VERSION ?= 0.16.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -4860,10 +4913,10 @@ index 0000000..da067f1
 +}
 diff --git a/plugin/Sources/Gen6Data.cpp b/plugin/Sources/Gen6Data.cpp
 new file mode 100644
-index 0000000..3a717c7
+index 0000000..e86cf4c
 --- /dev/null
 +++ b/plugin/Sources/Gen6Data.cpp
-@@ -0,0 +1,1064 @@
+@@ -0,0 +1,1070 @@
 +#include "Gen6.hpp"
 +
 +#include <algorithm>
@@ -5032,12 +5085,18 @@ index 0000000..3a717c7
 +        t.badges = misc[0x14];
 +        t.hours = Get16(time + 4);
 +        t.minutes = time[6];
-+        // The current zone's record: its place name's line in the low 10 bits of +0x1C.
++        PlaceLine(read, at, t.place);
++        return t;
++    }
++
++    // The current zone's record: its place name's line in the low 10 bits of +0x1C.
++    bool PlaceLine(const MemRead &read, const Where &at, u16 &place)
++    {
 +        u32 zones = 0, zone = 0;
 +        u8 line[2];
-+        if (Word(read, at.data + Addr::DataZone, zones) && Word(read, zones + 0x94C0, zone) && zone != 0 && read(zone + 0x1C, line, 2))
-+            t.place = Get16(line) & 0x3FF;
-+        return t;
++        if (!at.ok || !Word(read, at.data + Addr::DataZone, zones) || !Word(read, zones + 0x94C0, zone) || zone == 0 || !read(zone + 0x1C, line, 2)) return false;
++        place = Get16(line) & 0x3FF;
++        return true;
 +    }
 +
 +    u32 PocketOffset(Pocket pocket)
@@ -5930,10 +5989,10 @@ index 0000000..3a717c7
 +}
 diff --git a/plugin/Sources/Gen6Dock.cpp b/plugin/Sources/Gen6Dock.cpp
 new file mode 100644
-index 0000000..3759a3e
+index 0000000..dd6f10f
 --- /dev/null
 +++ b/plugin/Sources/Gen6Dock.cpp
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,237 @@
 +// The field panel (Gen6Dock.hpp).
 +
 +#include "Gen6Dock.hpp"
@@ -5963,13 +6022,22 @@ index 0000000..3759a3e
 +    using P::Font;
 +    using P::Pen;
 +
-+    // 1080p px. The gem stays where it is, the panel hangs below it.
-+    static const float GemX = 78.f, GemY = 190.f, GemW = 84.f, Left = 36.f, Top = 246.f, Wide = 348.f, RowH = 62.f, SignW = 108.f, SignH = 104.f;
++    // 1080p px. The map stays where it is, and the panel is its frame grown: wider, and down (up at the bottom).
++    // The corner: the phone app has its own L button over it (seen on an iPhone), and a finger there is L for the game:
++    // Gen6Main.cpp takes a short L for a tap on the map. The top: between the app's ZL (to x 386) and its menu button (from 910).
++    // The bottom corner is for a PC: on a phone the D-pad lies there.
++    static bool Low(void) { return GetSettings().panelSpot == PanelSpot::Bottom; }
++    static float Left(void) { return GetSettings().panelSpot == PanelSpot::Top ? 412.f : 16.f; }
++    static const float Box = 176.f, Wide = 348.f, RowH = 62.f, SignW = 108.f, SignH = 104.f, MapUnit = 2.7f;
++    static float MapY(void) { return Low() ? 1080.f - 16.f - Box : 16.f; }
 +    static const int Settle = 20, ReadEvery = 30;       // frames
 +
-+    static float RowY(int i) { return Top + 14.f + RowH * i; }
-+    static float SignY(int mons) { return RowY(mons) + 8.f; }
-+    static float Tall(int mons) { return SignY(mons) + SignH + 10.f - Top; }
++    static float Tall(int mons) { return Box + 6.f + RowH * mons + 6.f + SignH + 10.f; }
++    static float TopY(int mons) { return Low() ? MapY() + Box - Tall(mons) : MapY(); }
++    static float RowY(int i, int mons) { return (Low() ? TopY(mons) + 14.f : MapY() + Box + 6.f) + RowH * i; }
++    static float SignY(int mons) { return RowY(mons, mons) + 4.f; }
++
++    UI::Rect Dock::Area(void) { return UI::Rect{ 0, Low() ? 60 : 0, 190, 180 }; }
 +
 +    bool Dock::Look(const MemRead &read, const Library *text, const Pictures &pictures, std::vector<Mon> &team)
 +    {
@@ -6006,7 +6074,19 @@ index 0000000..3759a3e
 +
 +    void Dock::Step(bool free, u64 now)
 +    {
-+        (void)now;
++        const int spot = (int)GetSettings().panelSpot;
++        if (spot != m_spot) { m_spot = spot; m_version++; }
++        // A new place: the game shows its name at the top left for a moment. The closed map waits until it is gone.
++        if (!free) m_look = 0;
++        u16 place = 0;
++        if (free && m_mode != Mode::Off && m_look++ % 6 == 0 && PlaceLine(m_read, Locate(m_read), place) && place != m_place)
++        {
++            if (m_place != 0 && !Low()) { m_signAt = now; m_signed = true; }
++            m_place = place;
++            MiniMap::Find(place, m_here);
++            m_version++;
++        }
++        if (m_signed && now >= m_signAt + SignFor) { m_signed = false; m_version++; }
 +        m_free = free && m_mode != Mode::Off ? std::min<u32>(m_free + 1, 1000) : 0;
 +        const bool shown = m_free >= (u32)Settle;       // not for the moment between two screens
 +        if (m_free == (u32)Settle || (shown && m_open && ++m_age >= (u32)ReadEvery)) { m_age = 0; Read(); }
@@ -6018,6 +6098,17 @@ index 0000000..3759a3e
 +            m_turnAt = 0;
 +            m_version++;
 +        }
++    }
++
++    bool Dock::Turn(u64 now)
++    {
++        if (!m_shown || m_mark >= 0 || (m_signed && !m_open)) return false;
++        m_open = !m_open;
++        m_turnAt = now;
++        m_age = 0;
++        if (m_open) Read();
++        m_version++;
++        return true;
 +    }
 +
 +    Dock::Hit Dock::Press(bool turn, u32 keys, u64 now)
@@ -6048,16 +6139,17 @@ index 0000000..3759a3e
 +    Dock::Hit Dock::At(int x, int y) const
 +    {
 +        const auto in = [&](float rx, float ry, float rw, float rh) { const UI::Rect r = DZ::SpotRect(rx, ry, rw, rh); return x >= r.x && x < r.Right() && y >= r.y && y < r.Bottom(); };
-+        if (in(GemX - GemW / 2.f, GemY - GemW / 2.f, GemW, GemW)) return Hit::Gem;
++        if (in(Left(), MapY(), m_open ? Wide : Box, Box)) return Hit::Gem;
 +        if (!m_open) return Hit::None;
 +        const int n = (int)m_team.size();
-+        for (int i = 0; i < 3; i++) if (in(Left + 12.f + SignW * i, SignY(n), SignW, SignH)) return i == 0 ? Hit::Party : i == 1 ? Hit::Bag : Hit::Map;
-+        return n > 0 && in(Left, Top, Wide, SignY(n) - Top) ? Hit::Party : Hit::None;
++        for (int i = 0; i < 3; i++) if (in(Left() + 12.f + SignW * i, SignY(n), SignW, SignH)) return i == 0 ? Hit::Party : i == 1 ? Hit::Bag : Hit::Map;
++        return n > 0 && in(Left(), RowY(0, n), Wide, SignY(n) - RowY(0, n)) ? Hit::Party : Hit::None;
 +    }
 +
 +    Dock::Hit Dock::Tap(int x, int y, u64 now)
 +    {
 +        if (!m_shown) return Hit::None;
++        if (m_signed && !m_open) return Hit::None;
 +        if (!FingerFind(x, y, [&](int px, int py) { return At(px, py) != Hit::None; })) return Hit::None;
 +        const Hit hit = At(x, y);
 +        if (m_mark >= 0) { m_mark = -1; m_version++; }      // a finger: no mark
@@ -6080,21 +6172,33 @@ index 0000000..3759a3e
 +        const bool still = UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Full;
 +        const float t = still || m_turnAt == 0 || now >= m_turnAt + 220 ? 1.f : (float)(now - m_turnAt) / 220.f, e = 1.f - (1.f - t) * (1.f - t) * (1.f - t), open = m_open ? e : 1.f - e;
 +        const UI::Color ink = UI::Rgb(0x0B, 0x15, 0x30), white = UI::Rgb(255, 255, 255);
++        const int n = (int)m_team.size();
++        const float left = Left(), wide = Box + (Wide - Box) * open, tall = Box + (Tall(n) - Box) * open;
++        if (m_signed && !m_open) return;
++        // The frame, and the map in it.
++        Own::Plate(screen, left, Low() ? MapY() + Box - tall : MapY(), wide, tall, 16.f);
++        const float in = honey ? 12.f : 9.f, mx = left + in, my = MapY() + in, mw = wide - 2.f * in, mh = Box - 2.f * in;
++        MiniMap::Draw(screen, mx, my, mw, mh, MapUnit, m_here);
++        if (open > 0.f && m_text != nullptr && m_place != 0)
++        {
++            const std::string name = m_text->Place(m_place);
++            const Pen pen = screen.Faded(open);
++            pen.Fill(mx, my + mh - 38.f, mw, 38.f, 0.f, UI::Color{ ink.r, ink.g, ink.b, 0xB8 });
++            pen.Text(name, mx + mw / 2.f, my + mh - 18.f, P::Fit(Font{ 24.f, 1000, false, 2.f, 2.f, 0.f }, name, mw - 20.f, 13.f), white, ink, DZ::Anchor::Mid, DZ::Align::Center);
++        }
++        screen.Ring(mx - 2.f, my - 2.f, mw + 4.f, mh + 4.f, 11.f, 5.f, Own::Tone(UI::Rgb(0x08, 0x1C, 0x4A)));
 +        if (open > 0.f)
 +        {
-+            const int n = (int)m_team.size();
-+            const Pen pen = screen.At(-(1.f - open) * 120.f, 0.f).Faded(open);
-+            const float h = Tall(n);
-+            Own::Plate(pen, Left, Top, Wide, h, 16.f);
++            const Pen pen = screen.Faded(std::max(0.f, open * 2.f - 1.f));
 +            for (int i = 0; i < n; i++)
 +            {
 +                const Mon &m = m_team[i];
-+                const float y = RowY(i), x = Left + 82.f, right = Left + Wide - 22.f;
++                const float y = RowY(i, n), x = Left() + 82.f, right = Left() + Wide - 22.f;
 +                const bool out = !m.egg && m.hp == 0;
-+                if (m.ready) pen.Icon(m.icon, Left + 47.f, y + 30.f, 54.f, out);
++                if (m.ready) pen.Icon(m.icon, Left() + 47.f, y + 30.f, 54.f, out);
 +                // What the Party calls it, over the icon's foot.
 +                static const UI::Color fills[6] = { white, UI::Rgb(0xE0, 0xA8, 0x00), UI::Rgb(0x7A, 0x78, 0x98), UI::Rgb(0x3F, 0xB8, 0xE8), UI::Rgb(0xE0, 0x5A, 0x38), UI::Rgb(0xA0, 0x40, 0xC8) };
-+                if (!out && m.status > 0 && m.status < 6) pen.StatusPill(PartyStatusName(m.status), Left + 14.f, y + 38.f, fills[m.status], 22.f);
++                if (!out && m.status > 0 && m.status < 6) pen.StatusPill(PartyStatusName(m.status), Left() + 14.f, y + 38.f, fills[m.status], 22.f);
 +                char hp[16] = "";
 +                if (!m.egg) std::snprintf(hp, sizeof(hp), "%u/%u", m.hp, m.max);
 +                const Font number = { 21.f, 1000, false, 2.f, 2.f, 0.f };
@@ -6108,7 +6212,7 @@ index 0000000..3759a3e
 +            const std::string words[3] = { TR("xmenu.name.pokemon", "Pok\u00e9mon", ""), TR("xmenu.name.bag", "Bag", ""), TR("xmenu.name.map", "Map", "") };
 +            for (int i = 0; i < 3; i++)
 +            {
-+                const float cx = Left + 12.f + SignW * (i + 0.5f), y = SignY(n);
++                const float cx = Left() + 12.f + SignW * (i + 0.5f), y = SignY(n);
 +                if (i == m_mark)
 +                {
 +                    const UI::Color mark = GetSettings().uiStyle == UiStyle::Throwback ? UI::Rgb(0xE0, 0x20, 0x2A) : UI::Rgb(0xFF, 0xC2, 0x1E);
@@ -6119,12 +6223,10 @@ index 0000000..3759a3e
 +                pen.Text(words[i], cx, y + 84.f, P::Fit(Font{ 21.f, 1000, false, 2.f, 2.f, 0.f }, words[i], SignW - 8.f, 12.f), white, ink, DZ::Anchor::Mid, DZ::Align::Center);
 +            }
 +        }
++        // The look's own gem on the frame's corner.
 +        const UI::Slices::Info *gem = UI::Slices::Find(bloom);
-+        if (gem != nullptr)
-+        {
-+            const Pen pen = screen.Faded(m_open ? 1.f : 0.86f);
-+            pen.Stretched(bloom, GemX - GemW / 2.f, GemY - GemW / 2.f, GemW, GemW * gem->pngH / gem->pngW);
-+        }
++        const float size = 46.f;
++        if (gem != nullptr) screen.Stretched(bloom, left + wide - size + 6.f, Low() ? MapY() - 6.f : MapY() + Box - size + 6.f, size, size * gem->pngH / gem->pngW);
 +    }
 +}
 +}
@@ -6420,10 +6522,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..ecf1397
+index 0000000..fdf7f16
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2110 @@
+@@ -0,0 +1,2134 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -7590,6 +7692,9 @@ index 0000000..ecf1397
 +    static void DockFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
 +    {
 +        static bool s_ours = false, s_touching = false, s_marked = false, s_turnHeld = false;
++        // The games turn the pages of the bottom screen with L; nobody sees them. In a corner L is the map's, and only the map's.
++        static u32 s_took = 0;
++        const u32 corner = GetSettings().panelSpot != PanelSpot::Top ? (u32)Key::L : 0u;
 +        static const u32 MarkKeys = Key::A | Key::B | Key::DPadUp | Key::DPadDown | Key::DPadLeft | Key::DPadRight;
 +        const bool free = in.hd && in.scene == "DllField" && !in.event && !in.saving && in.menuThere && s_flow.Now() == G::Flow::Phase::Field && out.window == G::Window::Off
 +                          && s_leaving == 0 && !s_talk.Shown() && !s_talk.Choosing() && UI::Record::HostDrawsSlices() && UI::Record::HostTapsOnPicture()
@@ -7603,7 +7708,7 @@ index 0000000..ecf1397
 +            s_ours = s_dock.Shown();
 +            s_touching = true;      // a finger already down isn't a tap
 +            s_marked = false;
-+            if (s_ours) InputCaptureBegin(0, false, true);
++            if (s_ours) InputCaptureBegin(s_took = corner, false, true);
 +            else if (!s_menu->Shown() && !s_battleOn && !s_talkTouch) InputCaptureEnd();
 +        }
 +        if (s_want != nullptr)
@@ -7619,6 +7724,24 @@ index 0000000..ecf1397
 +        // samples don't have it, the system's do.
 +        const bool turnHeld = !InputModalBlocks() && ((Controller::GetKeysDown() | CaptureRealHeld()) & (u32)Key::ZR) != 0, turn = turnHeld && !s_turnHeld;
 +        s_turnHeld = turnHeld;
++        // A short L by itself, while the gem is in the corner: that is a finger on it where the phone app's L button lies over it.
++        static u32 s_lFor = 0;      // frames held; Spent: something else was pressed with it, or it was down before
++        static const u32 Spent = 1000;
++        {
++            const u32 held = CaptureRealHeld();
++            const bool l = (held & Key::L) != 0;
++            if (!s_ours || GetSettings().panelSpot == PanelSpot::Top || (l && (held & AllKeys & ~((u32)Key::L | (u32)Key::B | (u32)Key::DPadUp | (u32)Key::DPadDown | (u32)Key::DPadLeft | (u32)Key::DPadRight)) != 0)) s_lFor = l ? Spent : 0;
++            else if (l) s_lFor = std::min(s_lFor + 1, Spent);
++            else
++            {
++                if (s_lFor > 0 && s_lFor < 30)
++                {
++                    Lock lock(s_lock);
++                    if (s_dock.Turn(now)) Log(s_dock.Open() ? "panel: L, open" : "panel: L, closed");
++                }
++                s_lFor = 0;
++            }
++        }
 +        if (!s_ours) return;
 +        s_straight = false;
 +        u32 tx = 0, ty = 0;
@@ -7639,11 +7762,14 @@ index 0000000..ecf1397
 +            Lock lock(s_lock);
 +            hit = s_dock.Tap((int)x, (int)y, now);
 +        }
-+        if (s_dock.Marked() != s_marked)
++        const bool marked = s_dock.Marked();
++        const u32 take = (marked ? MarkKeys : 0u) | corner;
++        if (marked != s_marked || take != s_took)
 +        {
 +            // What chose or closed it stays hidden from the game until it is let go.
-+            s_marked = s_dock.Marked();
-+            InputCaptureBegin(s_marked ? MarkKeys : 0u, s_marked, true);
++            s_marked = marked;
++            s_took = take;
++            InputCaptureBegin(take, marked, true);
 +        }
 +        if (hit == G::Dock::Hit::None) return;
 +        s_want = hit == G::Dock::Hit::Party ? "pokemon" : hit == G::Dock::Hit::Bag ? "bag" : hit == G::Dock::Hit::Map ? "map" : nullptr;
@@ -8536,10 +8662,10 @@ index 0000000..ecf1397
 +}
 diff --git a/plugin/Sources/Gen6Map.cpp b/plugin/Sources/Gen6Map.cpp
 new file mode 100644
-index 0000000..c129e7d
+index 0000000..589aee3
 --- /dev/null
 +++ b/plugin/Sources/Gen6Map.cpp
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,582 @@
 +// The region's map in HD (Gen6Map.hpp).
 +
 +#include "Gen6Map.hpp"
@@ -9015,6 +9141,110 @@ index 0000000..c129e7d
 +        float chip = x + 8.f;
 +        if (m_seen.fly) { left.Chip(chip, 1008.f, UI::Theme::Button::A, fly); chip += P::ChipWidth(fly) + 20.f; }
 +        left.Chip(chip, 1008.f, UI::Theme::Button::B, back);
++    }
++
++    // --- The small one ---
++
++    namespace MiniMap
++    {
++        struct At { short x, y, w, h; };
++        static const At Ats[] = {
++#define SD_MAP_AT
++#include "Gen6MapArt.inc"
++#undef SD_MAP_AT
++        };
++        struct LineAt { u16 line; u8 place; };
++        static const LineAt Lines[] = {
++#define SD_MAP_LINES
++#include "Gen6MapArt.inc"
++#undef SD_MAP_LINES
++        };
++        static_assert(sizeof(Ats) / sizeof(Ats[0]) == sizeof(Places) / sizeof(Places[0]), "a place each");
++        static constexpr float MapW = SD_GEN6 == 1 ? 380.f : 320.f, MapH = SD_GEN6 == 1 ? 270.f : 210.f, MidY = 15.f;
++
++        bool Find(u16 line, Spot &out)
++        {
++            // Odd lines are a second name of the one before ("Vaniville Pathway" is Route 1).
++            for (const LineAt &l : Lines)
++            {
++                if (l.line != (line & ~1)) continue;
++                Spot s;
++                s.place = l.place; s.x = Ats[l.place].x; s.y = Ats[l.place].y;
++                // A road: half way along it, corners and all.
++                float all = 0.f;
++                const auto len = [](const Way &v) { return (float)(std::abs(v.x1 - v.x0) + std::abs(v.y1 - v.y0)); };
++                for (const Way &v : Ways) if (v.place == l.place) all += len(v);
++                float left = all / 2.f;
++                for (const Way &v : Ways)
++                {
++                    if (v.place != l.place || all <= 0.f) continue;
++                    const float n = len(v);
++                    if (left <= n) { const float t = n > 0.f ? left / n : 0.f; s.x = v.x0 + (v.x1 - v.x0) * t; s.y = v.y0 + (v.y1 - v.y0) * t; break; }
++                    left -= n;
++                }
++                out = s;
++                return true;
++            }
++            return false;
++        }
++
++        void Draw(const Pen &pen, float hx, float hy, float w, float h, float unit, const Spot &you)
++        {
++            const float right = hx + w, foot = hy + h, halfW = w / 2.f / unit, halfH = h / 2.f / unit;
++            const auto hold = [](float v, float a, float b) { return a > b ? (a + b) / 2.f : std::max(a, std::min(v, b)); };
++            const float cx = hold(you.place < 0 ? 0.f : you.x, -MapW / 2.f + halfW, MapW / 2.f - halfW), cy = hold(you.place < 0 ? MidY : you.y, MidY - MapH / 2.f + halfH, MidY + MapH / 2.f - halfH);
++            const auto px = [&](float x) { return hx + (x - cx + halfW) * unit; };
++            const auto py = [&](float y) { return hy + (cy + halfH - y) * unit; };
++            pen.Fill(hx, hy, w, h, 0.f, SD_GEN6 == 1 ? UI::Rgb(0x17, 0x74, 0xD2) : UI::Rgb(0x19, 0x66, 0xC0));
++#if SD_GEN6 == 1
++            static const char *const tile[4] = { "t_hoenn0", "t_hoenn1", "t_hoenn2", "t_hoenn3" };
++#else
++            static const char *const tile[4] = { "t_kalos0", "t_kalos1", "t_kalos2", "t_kalos3" };
++#endif
++            for (int i = 0; i < 4; i++)
++            {
++                const UI::Slices::Info *s = UI::Slices::Find(tile[i]);
++                if (s == nullptr) continue;
++                const float one = MapW * unit / (2.f * s->shapeW), oney = MapH * unit / (2.f * s->shapeH), x0 = px(-MapW / 2.f) + (i % 2) * s->shapeW * one, y0 = py(MidY + MapH / 2.f) + (i / 2) * s->shapeH * oney;
++                const int l = std::max(0, (int)std::ceil((hx - x0) / one)), t = std::max(0, (int)std::ceil((hy - y0) / oney)), r = std::min((int)s->pngW, (int)std::floor((right - x0) / one)), b = std::min((int)s->pngH, (int)std::floor((foot - y0) / oney));
++                if (r - l < 2 || b - t < 2) continue;
++                pen.Piece(tile[i], UI::Rect{ l, t, r - l, b - t }, x0 + l * one, y0 + t * oney, (r - l) * one, (b - t) * oney);
++            }
++            const auto box = [&](float x, float y, float bw, float bh, float round, UI::Color c) {
++                const float l = std::max(hx, x), t = std::max(hy, y), r = std::min(right, x + bw), b = std::min(foot, y + bh);
++                if (r - l > 1.f && b - t > 1.f) pen.Fill(l, t, r - l, b - t, std::min(round, std::min(r - l, b - t) / 2.f), c);
++            };
++            const auto inside = [&](float x, float y, float room) { return x >= hx + room && x <= right - room && y >= hy + room && y <= foot - room; };
++            for (int step = 0; step < 6; step++)        // lanes, roads, the one you are on; of each the edges first
++                for (const Way &v : Ways)
++                {
++                    const bool sea = Places[v.place].kind == 'S', here = v.place == you.place, edge = step % 2 == 0;
++                    if ((here ? 2 : sea ? 0 : 1) != step / 2) continue;
++                    const float half = (sea ? 2.1f : 2.5f) * unit * (here ? 1.25f : 1.f), more = half + (edge ? 2.5f : 0.f);
++                    const float l = px(std::min(v.x0, v.x1)), r = px(std::max(v.x0, v.x1)), t = py(std::max(v.y0, v.y1)), b = py(std::min(v.y0, v.y1));
++                    const UI::Color c = here ? (edge ? UI::Rgb(0xFF, 0xFF, 0xFF) : UI::Rgb(0xFF, 0x8A, 0x1E)) : sea ? (edge ? UI::Rgb(0xE6, 0xFB, 0xFF) : UI::Rgb(0x6F, 0xDC, 0xFF)) : edge ? UI::Rgb(0x6B, 0x4A, 0x1E) : UI::Rgb(0xFF, 0xD8, 0x6B);
++                    box(l - more, t - more, r - l + 2.f * more, b - t + 2.f * more, half * .7f, c);
++                }
++            for (size_t i = 0; i < sizeof(Places) / sizeof(Places[0]); i++)
++            {
++                const char kind = Places[i].kind;
++                if (kind != 'T' && kind != 'L' && kind != 'C') continue;
++                const bool big = kind == 'C', spot = kind == 'L';
++                const float d = (big ? 18.f : spot ? 6.5f : 10.f) * unit, x = px(Ats[i].x), y = py(Ats[i].y);
++                if (!inside(x, y, big ? -d / 2.f : d / 2.f + 1.f)) continue;
++                const float round = big || spot ? d / 2.f : 6.f, in = spot ? 2.5f : 3.f;
++                box(x - d / 2.f - 1.f, y - d / 2.f + 2.f, d + 2.f, d + 1.f, round, UI::Rgb(0x05, 0x10, 0x28, 0x70));
++                box(x - d / 2.f, y - d / 2.f, d, d, round, UI::Rgb(0xFF, 0xFF, 0xFF));
++                box(x - d / 2.f + in, y - d / 2.f + in, d - 2.f * in, d - 2.f * in, std::max(2.f, round - in), spot ? UI::Rgb(0x2E, 0xC4, 0x8A) : UI::Rgb(0xFF, 0x4F, 0x7B));
++            }
++            if (you.place < 0) return;
++            // You are here.
++            const float x = std::max(hx + 20.f, std::min(px(you.x), right - 20.f)), y = std::max(hy + 20.f, std::min(py(you.y), foot - 20.f));
++            pen.Fill(x - 18.f, y - 16.f, 36.f, 36.f, 18.f, UI::Rgb(0x05, 0x10, 0x28, 0x80));
++            pen.Fill(x - 17.f, y - 17.f, 34.f, 34.f, 17.f, UI::Rgb(0xFF, 0xFF, 0xFF));
++            pen.Fill(x - 12.f, y - 12.f, 24.f, 24.f, 12.f, UI::Rgb(0x1E, 0x6B, 0xFF));
++            pen.Fill(x - 4.5f, y - 4.5f, 9.f, 9.f, 4.5f, UI::Rgb(0xFF, 0xFF, 0xFF));
++        }
 +    }
 +}
 +}
@@ -12770,7 +13000,7 @@ index d1b9306..2429a45 100644
  
      static std::string MonKey(const PartyMonView &m)
 diff --git a/plugin/Sources/Screens/SettingsMenuView.cpp b/plugin/Sources/Screens/SettingsMenuView.cpp
-index bb8f281..39b4e08 100644
+index bb8f281..837ac8f 100644
 --- a/plugin/Sources/Screens/SettingsMenuView.cpp
 +++ b/plugin/Sources/Screens/SettingsMenuView.cpp
 @@ -8,6 +8,7 @@
@@ -12781,19 +13011,20 @@ index bb8f281..39b4e08 100644
  #include "UI/Design.hpp"
  #include "UI/Theme.hpp"
  
-@@ -115,6 +116,11 @@ namespace SettingsMenu
+@@ -115,6 +116,12 @@ namespace SettingsMenu
          case Row::LookSlowpoke: return TR("options.row.look_slowpoke", "Lavender Slowpoke", "Options row: shiny Slowpoke recolour. Max 22");
          case Row::Follower: return TR("options.row.following", "Following Pok\u00e9mon", "Options row: the party's first Pokemon walks behind the player. Max 22");
          case Row::Blur: return TR("settings.row.edge_blur", "Edge Blur", "Settings row (experimental): the game's blur at the screen edges. Max 22");
 +#if SD_GEN6
 +        case Row::TextBoxes: return TR("gen6.row.text_boxes", "Text Boxes", "Settings row: what people say, in HD or as the game has it. Max 22");
++        case Row::PanelSpot: return TR("gen6.row.panel_spot", "Minimap Spot", "Settings row: where the small map while walking is. Max 22");
 +        case Row::FieldPanel: return TR("gen6.row.field_panel", "Field Panel", "Settings row: the gem while walking. Max 22");
 +        case Row::HdBattle: return TR("gen6.row.hd_battle", "HD Battle Buttons", "Settings row (Alpha Sapphire). Max 22");
 +#endif
          case Row::Steady: return TR("settings.row.steady_player", "Steady Player at 60 FPS", "Settings row (experimental): the player moves at 30 Hz. Max 26");
          default: return "";
          }
-@@ -122,9 +128,20 @@ namespace SettingsMenu
+@@ -122,9 +129,20 @@ namespace SettingsMenu
  
      std::string RowHelp(Row row)
      {
@@ -12814,7 +13045,7 @@ index bb8f281..39b4e08 100644
          case Row::Font: return TR("settings.help.font", "Original is the game\u2019s own lettering. Nunito is rounder and easier to read on a big screen.", "Settings help card. Max 120");
          case Row::MenuSize: return TR("settings.help.menu_size", "The size of the X menu.", "Settings help card. Max 120");
          case Row::MenuMotion: return TR("settings.help.menu_motion", "Reduced opens every screen with a plain fade, no zoom or slide.", "Settings help card. Max 120");
-@@ -137,7 +154,8 @@ namespace SettingsMenu
+@@ -137,7 +155,8 @@ namespace SettingsMenu
          case Row::Layout: return TR("settings.help.battle_layout", "How the battle commands are laid out.", "Settings help card. Max 120");
          case Row::PartyBar: return TR("settings.help.party_bar", "When your party shows in battle: while choosing a command, always, or never.", "Settings help card. Max 120");
          case Row::OppParty: return TR("settings.help.opponent_party", "Show how many Pok\u00e9mon the other Trainer has left, and which have fainted.", "Settings help card. Max 120");
@@ -12824,19 +13055,20 @@ index bb8f281..39b4e08 100644
          case Row::GameEffects: return TR("settings.help.battle_effects", "Move animations in battle.", "Settings help card (the game's own option). Max 120");
          case Row::GameBattleStyle: return TR("settings.help.battle_style", "Switch: you may swap Pok\u00e9mon when a foe faints. Set: you may not.", "Settings help card (the game's own option). Max 120");
          case Row::GameTextSpeed: return TR("settings.help.text_speed", "How fast text appears.", "Settings help card (the game's own option). Max 120");
-@@ -153,6 +171,11 @@ namespace SettingsMenu
+@@ -153,6 +172,12 @@ namespace SettingsMenu
              return TR("settings.help.look", "A recolour for this shiny Pok\u00e9mon.", "Settings help card. Max 120");
          case Row::Follower: return TR("settings.help.following", "Your first Pok\u00e9mon walks behind you. Still being worked on: it may clip through scenery. Tell us about bugs!", "Settings help card. Max 120");
          case Row::Blur: return TR("settings.help.edge_blur", "Turn off the game\u2019s blur at the edges of the screen.", "Settings help card. Max 120");
 +#if SD_GEN6
 +        case Row::TextBoxes: return TR("gen6.help.text_boxes", "What people say while you walk, and the choices they give you: in HD or as the game draws them.", "Settings help card. Max 120");
++        case Row::PanelSpot: return TR("gen6.help.panel_spot", "Corner: top left. Top: beside the L and ZL buttons. Bottom: lower left, best without touch buttons.", "Settings help card. Max 120");
 +        case Row::FieldPanel: return TR("gen6.help.field_panel", "A gem while you walk. Tap it for your party\u2019s HP, and for Pok\u00e9mon, Bag and Map.", "Settings help card. Max 120");
 +        case Row::HdBattle: return TR("gen6.help.hd_battle", "FIGHT, BAG, the moves and Mega Evolution over the battle. Off: the game\u2019s bottom screen in a window.", "Settings help card. Max 120");
 +#endif
          case Row::Steady: return TR("settings.help.steady_player", "Steady moves your character at 30 Hz to avoid small glitches at 60 FPS.", "Settings help card. Max 120");
          default: return "";
          }
-@@ -186,6 +209,12 @@ namespace SettingsMenu
+@@ -186,6 +211,15 @@ namespace SettingsMenu
          if (is("automatic")) return TR("options.value.automatic", "Automatic", "Options value (Party/Box). Game's word. Max 12");
          if (is("current")) return TR("settings.value.current", "Classic", "Settings value (Battle/UI Style): the earlier look. Max 12");
          if (is("alola_edge")) return TR("settings.value.alola_edge", "Alola Edge", "Settings value (Battle/UI Style): style name. Max 12");
@@ -12844,12 +13076,15 @@ index bb8f281..39b4e08 100644
 +        if (is("hd")) return TR("gen6.value.hd", "HD", "Settings value (Text Boxes). Max 12");
 +        if (is("panel_gem")) return TR("gen6.value.panel_gem", "Gem", "Settings value (Field Panel): only the button at first. Max 12");
 +        if (is("panel_open")) return TR("gen6.value.panel_open", "Open", "Settings value (Field Panel): open from the start. Max 12");
++        if (is("spot_top")) return TR("gen6.value.spot_top", "Top", "Settings value (Panel Spot). Max 12");
++        if (is("spot_corner")) return TR("gen6.value.spot_corner", "Corner", "Settings value (Panel Spot). Max 12");
++        if (is("spot_bottom")) return TR("gen6.value.spot_bottom", "Bottom", "Settings value (Panel Spot). Max 12");
 +        if (is("throwback")) return "Throwback";      // a name too
 +        if (is("region")) return ByGame("", "Primal Sapphire", "Prism Gold");      // a name: the same in every language
          if (is("honeycomb")) return TR("settings.value.honeycomb", "Honeycomb", "Settings value (Battle/UI Style): style name. Max 12");
          if (is("original")) return TR("settings.value.original", "Original", "Settings value (Font): the game's lettering. Max 12");
          if (is("nunito")) return "Nunito";   // a font's name
-@@ -214,7 +243,7 @@ namespace SettingsMenu
+@@ -214,7 +248,7 @@ namespace SettingsMenu
      std::string ValueText(Row row, int value)
      {
          const RowDef &d = Def(row);
@@ -12858,7 +13093,7 @@ index bb8f281..39b4e08 100644
              return row == Row::Speed ? TR("settings.value.custom", "Custom", "Settings value (Battle Speed): messages and bars set apart in the settings file. Max 12")
                                       : std::string("\u2014");
          return Word(d.values[value], (d.flags & FlagGame) != 0);
-@@ -313,7 +342,7 @@ namespace SettingsMenu
+@@ -313,7 +347,7 @@ namespace SettingsMenu
          if (d.applies == Applies::NextScreen) badge(K::Badge::Next, AppliesText(Applies::NextScreen, false));
          const int value = v.values[(int)row];
          const Rect box = R(LX + LW - VW - 34, y + (RH - 48) / 2, VW, 48);
@@ -12867,7 +13102,7 @@ index bb8f281..39b4e08 100644
      }
  
      static void DrawList(Canvas &canvas, const View &v)
-@@ -355,6 +384,7 @@ namespace SettingsMenu
+@@ -355,6 +389,7 @@ namespace SettingsMenu
      static std::string ScreensHeading(void) { return TR("settings.screens", "SCREENS IT CHANGES", "Help card heading under the style preview, capitals. Max 30"); }
      static std::string ScreensText(void)
      {
@@ -12875,7 +13110,7 @@ index bb8f281..39b4e08 100644
          return TR("settings.screens.style", "Battle, X menu, Party, Summary, Bag, Pokédex, PC and these menus. Classic keeps the earlier look.",
                    "Help card: the screens Battle/UI Style changes. Max 110");
      }
-@@ -369,7 +399,7 @@ namespace SettingsMenu
+@@ -369,7 +404,7 @@ namespace SettingsMenu
          on.colour = Rgb(0xFF, 0xD8, 0x4A); off.colour = Rgb(0xFF, 0xFF, 0xFF, 0xD9);
          if (row == Row::UiStyle || row == Row::Font)
          {
@@ -12884,7 +13119,7 @@ index bb8f281..39b4e08 100644
              const s32 gap = 20, cw = (w - gap * (n - 1)) / n, ch = row == Row::UiStyle ? 130 : 150;
              for (int i = 0; i < n; i++)
              {
-@@ -383,6 +413,7 @@ namespace SettingsMenu
+@@ -383,6 +418,7 @@ namespace SettingsMenu
                      {
                          const Rect line = R(x + i * (cw + gap) + 18, top + 20 + k * 34, cw - 60, 24);
                          const K::Look look = i == 2 ? K::Look::E : K::Look::D;
@@ -12892,7 +13127,7 @@ index bb8f281..39b4e08 100644
                          if (i == 0) canvas.FillRoundRect(line, line.h / 2, k == 1 ? D::Gold : Rgb(0x22, 0x3A, 0x6A));
                          else K::RowPlate(canvas, look, line, k == 1, false);
                      }
-@@ -491,7 +522,7 @@ namespace SettingsMenu
+@@ -491,7 +527,7 @@ namespace SettingsMenu
          {
              K::Heading(canvas, v.look, MX(x), MY(y), MX(w), TR("settings.choices", "CHOICES", "Help card heading, capitals. Max 24"));
              y += 36;
@@ -12901,7 +13136,7 @@ index bb8f281..39b4e08 100644
              s32 h = count > 5 ? 46 : 52, gap = count > 5 ? 8 : 10;
              if (y + count * (h + gap) > floor) { h = std::max<s32>(38, (floor - y) / count - 6); gap = 6; }
              for (int i = 0; i < count; i++)
-@@ -499,7 +530,7 @@ namespace SettingsMenu
+@@ -499,7 +535,7 @@ namespace SettingsMenu
              y += count * (h + gap) + 24;
          }
          // The lower card: the setting's current value, big (Edge Bloom has the same panel).
@@ -12910,7 +13145,7 @@ index bb8f281..39b4e08 100644
          {
              const s32 ph = std::min<s32>(floor - y, 200);
              const Rect panel = R(x, y, w, ph);
-@@ -518,7 +549,7 @@ namespace SettingsMenu
+@@ -518,7 +554,7 @@ namespace SettingsMenu
          else
          {
              const int def = Get(Settings(), row);
@@ -12919,7 +13154,7 @@ index bb8f281..39b4e08 100644
                  K::InfoRow(canvas, v.look, R(x, stripY, w, 56), defKey, ValueText(row, def), def == value);
          }
      }
-@@ -710,6 +741,7 @@ namespace SettingsMenu
+@@ -710,6 +746,7 @@ namespace SettingsMenu
          }
      }
  
@@ -12927,7 +13162,7 @@ index bb8f281..39b4e08 100644
      static void DrawFooter(Canvas &canvas, const View &v, Tab tab)
      {
          using B = Theme::Button;
-@@ -722,12 +754,13 @@ namespace SettingsMenu
+@@ -722,12 +759,13 @@ namespace SettingsMenu
          const bool picks = tab == Tab::Quick || tab == Tab::Language;
          float x = (float)MX(M);
          const float y = (float)MY(FY);
@@ -12944,7 +13179,7 @@ index bb8f281..39b4e08 100644
          K::HintChip(canvas, (float)MX(SAFE_R), y, touch);
      }
  
-@@ -758,7 +791,7 @@ namespace SettingsMenu
+@@ -758,7 +796,7 @@ namespace SettingsMenu
      static K::Flower KindOf(const View &v) { return v.st.menu == Menu::Stars ? K::Flower::Plumeria : K::Flower::Hibiscus; }
      static bool IsToggle(const RowDef &d)
      {
@@ -12953,7 +13188,7 @@ index bb8f281..39b4e08 100644
      }
      // Capitals with their accents ("X-MENÜ", "COMBINACIÓN"): the theme's Upper knows UTF-8 Latin-1.
      static std::string Upper(const std::string &s) { return UI::Theme::Upper(s); }
-@@ -874,13 +907,13 @@ namespace SettingsMenu
+@@ -874,13 +912,13 @@ namespace SettingsMenu
          else
          {
              const Rect pill = PillRect(rx, (float)y);
@@ -12972,7 +13207,7 @@ index bb8f281..39b4e08 100644
                  K::LogBox(BX(valueLeft), BY(y + 16), BL(rx + 812 - valueLeft), BL(34), "pips");
              }
          }
-@@ -1030,7 +1063,7 @@ namespace SettingsMenu
+@@ -1030,7 +1068,7 @@ namespace SettingsMenu
          const K::TextStyle off = [] { K::TextStyle s = K::TxValue(false); s.size = 21.f; s.colour = Rgb(0xFF, 0xFF, 0xFF, 0xD9); s.outline = Design::Outline::None; return s; }();
          if (row == Row::UiStyle || row == Row::Font)
          {
@@ -12981,7 +13216,7 @@ index bb8f281..39b4e08 100644
              const float gap = row == Row::UiStyle ? 12.f : 20.f, cw = (w - gap * (n - 1)) / n, ch = row == Row::UiStyle ? 110.f : 150.f;
              for (int i = 0; i < n; i++)
              {
-@@ -1045,6 +1078,7 @@ namespace SettingsMenu
+@@ -1045,6 +1083,7 @@ namespace SettingsMenu
                      {
                          const Rect line = RB(fx + 14, top + 16 + k * 28, cw - 46, 20);
                          const K::Look look = i == 2 ? K::Look::E : K::Look::D;
@@ -12989,7 +13224,7 @@ index bb8f281..39b4e08 100644
                          if (i == 0) canvas.FillRoundRect(line, line.h / 2, k == 1 ? D::Gold : Rgb(0x22, 0x3A, 0x6A));
                          else K::RowPlate(canvas, look, line, k == 1, false);
                      }
-@@ -1122,7 +1156,7 @@ namespace SettingsMenu
+@@ -1122,7 +1161,7 @@ namespace SettingsMenu
          {
              K::Text(canvas, TR("settings.choices", "CHOICES", "Help card heading, capitals. Max 24"), BX(x), BY(y), BL(B::INW), BL(24), K::TxCrumb(D::LabelBlue), Align::Left);
              y += 36;
@@ -12998,7 +13233,7 @@ index bb8f281..39b4e08 100644
              float h = count > 5 ? 50.f : 54.f, gap = count > 5 ? 8.f : 10.f;
              if (y + count * (h + gap) > floor) { h = std::max(40.f, (floor - y) / count - 6.f); gap = 6.f; }
              K::TextStyle cs = K::TxValue(false);
-@@ -1142,7 +1176,7 @@ namespace SettingsMenu
+@@ -1142,7 +1181,7 @@ namespace SettingsMenu
          }
          // The card's empty lower half shows the setting live: the current value large,
          // over a petal dial with one petal per choice (or the toggle).
@@ -13007,7 +13242,7 @@ index bb8f281..39b4e08 100644
          {
              const float ph = std::min(floor - y, 250.f);
              const Rect panel = RB(x, y, B::INW, ph);
-@@ -1160,9 +1194,9 @@ namespace SettingsMenu
+@@ -1160,9 +1199,9 @@ namespace SettingsMenu
              else
              {
                  const float cx = BX(x + B::INW / 2), cy = BY(dialY), rad = BL(std::min(46.f, (ph - 46 - 48) * 0.45f));
@@ -13019,7 +13254,7 @@ index bb8f281..39b4e08 100644
                      const float rr = a * 3.14159265f / 180.f;
                      K::Petal(canvas, cx + std::cos(rr) * rad * 0.55f, cy + std::sin(rr) * rad * 0.55f, rad * (i == value ? 1.0f : 0.8f), a + 90.f,
                               i == value ? Rgb(0xFF, 0x4F, 0x86) : Rgb(0xFF, 0xFF, 0xFF, 0x59), i == value);
-@@ -1176,7 +1210,7 @@ namespace SettingsMenu
+@@ -1176,7 +1215,7 @@ namespace SettingsMenu
          else
          {
              const int def = Get(Settings(), row);
@@ -13028,7 +13263,7 @@ index bb8f281..39b4e08 100644
                  CardStrip(canvas, x, B::STRIPY, 170, TR("settings.default", "DEFAULT", "Help card strip label, capitals. Max 10"), ValueText(row, def), def == value);
          }
      }
-@@ -1346,12 +1380,13 @@ namespace SettingsMenu
+@@ -1346,12 +1385,13 @@ namespace SettingsMenu
          const bool picks = tab == Tab::Quick || tab == Tab::Language;
          float x = BX(688);
          const float y = BY(958 + dy);
@@ -13045,7 +13280,7 @@ index bb8f281..39b4e08 100644
          K::HintChip(canvas, BX(1872), y, touch);
      }
  
-@@ -1465,7 +1500,8 @@ namespace SettingsMenu
+@@ -1465,7 +1505,8 @@ namespace SettingsMenu
          if (BloomLook(v)) { DrawBloom(canvas, v); return; }
          // The field stays behind, darkened (mockup .fieldshade). Options opens over the game's own
          // Options screen, whose help text read through half a shade: near-opaque there.
@@ -13556,20 +13791,21 @@ index e98ffe8..82896b6 100644
                  Labels(canvas, g, l, x + 92.f, y + 118.f, y + 115.f, 0.95f, Dark(it.entry->color), 2.4f, 3.f, DZ::Align::Center);
                  if (std::strcmp(it.entry->name, "save") == 0)
 diff --git a/plugin/Sources/Settings.cpp b/plugin/Sources/Settings.cpp
-index 6cd6006..6e34ee8 100644
+index 6cd6006..f4eed8b 100644
 --- a/plugin/Sources/Settings.cpp
 +++ b/plugin/Sources/Settings.cpp
-@@ -646,6 +646,9 @@ namespace OneScreen
+@@ -646,6 +646,10 @@ namespace OneScreen
              else if (v == "off") s.partyBar = PartyBarMode::Off;
              else return "bad party_bar '" + value + "' (use always, menu or off)";
          }
 +#if SD_GEN6
++        else if (k == "panel_spot") s.panelSpot = Lower(value) == "top" ? PanelSpot::Top : Lower(value) == "bottom" ? PanelSpot::Bottom : PanelSpot::Corner;
 +        else if (k == "throwback") s.throwback = Lower(value) == "on";
 +#endif
          else if (k == "ui_style")
          {
              const std::string v = Squash(value);
-@@ -653,6 +656,10 @@ namespace OneScreen
+@@ -653,6 +657,10 @@ namespace OneScreen
              if (v == "current" || v == "classic") s.uiStyle = UiStyle::Current;
              else if (v == "d" || v == "alolaedge") s.uiStyle = UiStyle::AlolaEdge;
              else if (v == "e" || v == "honeycomb" || v == "hauolihoneycomb") s.uiStyle = UiStyle::Honeycomb;
@@ -13580,7 +13816,7 @@ index 6cd6006..6e34ee8 100644
              else return "bad ui_style '" + value + "' (use current, d or e)";
          }
          else if (k == "opponent_party")
-@@ -996,7 +1003,7 @@ namespace OneScreen
+@@ -996,7 +1004,7 @@ namespace OneScreen
  
      const char *UiStyleName(UiStyle style)
      {
@@ -13590,7 +13826,7 @@ index 6cd6006..6e34ee8 100644
  
      const char *PartyBarName(PartyBarMode mode)
 diff --git a/plugin/Sources/SettingsMenu.cpp b/plugin/Sources/SettingsMenu.cpp
-index 03387da..584e925 100644
+index 03387da..5a07dbb 100644
 --- a/plugin/Sources/SettingsMenu.cpp
 +++ b/plugin/Sources/SettingsMenu.cpp
 @@ -10,12 +10,12 @@ namespace SettingsMenu
@@ -13622,7 +13858,7 @@ index 03387da..584e925 100644
          { Row::Instant, "instant_text", "speed", "instant_text", 2, { "off", "on" }, { "off", "on" }, 0, A::Live, 0 },
          { Row::Skip, "cutscene_skip", "display", "cutscene_skip", 3, { "hold", "press", "off" }, { "hold", "press", "off" }, 0, A::Live, 0 },
          { Row::GameButtonMode, "button_mode", nullptr, nullptr, 2, { "default", "l_is_a" }, {}, FlagGame, A::OnConfirm, 3 },
-@@ -49,8 +49,14 @@ namespace SettingsMenu
+@@ -49,8 +49,15 @@ namespace SettingsMenu
          { Row::Follower, "following", "display", "follower", 2, { "off", "on" }, { "off", "on" }, FlagExperimental, A::Live, 0 },
          { Row::Blur, "edge_blur", "display", "edge_blur", 2, { "on", "off" }, { "on", "off" }, FlagExperimental, A::Live, 0 },
          { Row::Steady, "steady_player", "display", "fps60_player", 2, { "smooth", "steady" }, { "smooth", "steady" }, FlagExperimental, A::Live, 0 },
@@ -13630,6 +13866,7 @@ index 03387da..584e925 100644
 +        { Row::HdBattle, "hd_battle", "battle", "hd_battle", 2, { "off", "on" }, { "off", "on" }, 0, A::Live, 0 },
 +        { Row::TextBoxes, "text_boxes", "display", "text_boxes", 2, { "game", "hd" }, { "game", "hd" }, 0, A::Live, 0 },
 +        { Row::FieldPanel, "field_panel", "display", "field_panel", 3, { "off", "panel_gem", "panel_open" }, { "off", "gem", "open" }, 0, A::Live, 0 },
++        { Row::PanelSpot, "panel_spot", "display", "panel_spot", 3, { "spot_top", "spot_corner", "spot_bottom" }, { "top", "corner", "bottom" }, 0, A::Live, 0 },
 +#endif
      };
  
@@ -13637,7 +13874,7 @@ index 03387da..584e925 100644
      void (*g_apply)(Row row, int value) = nullptr;
      void (*g_language)(int index) = nullptr;
      void (*g_quick)(int tile) = nullptr;
-@@ -65,7 +71,8 @@ namespace SettingsMenu
+@@ -65,7 +72,8 @@ namespace SettingsMenu
      {
          std::vector<Tab> t;
          if (menu == Menu::Stars) t.push_back(Tab::Quick);
@@ -13647,14 +13884,14 @@ index 03387da..584e925 100644
          return t;
      }
  
-@@ -86,6 +93,14 @@ namespace SettingsMenu
+@@ -86,6 +94,14 @@ namespace SettingsMenu
              out.push_back({ false, r, nullptr });
          };
          auto head = [&](const char *g) { out.push_back({ true, Row::Count, g }); };
 +#if SD_GEN6
 +        // Only what Alpha Sapphire has.
 +        (void)head;
-+        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::TextBoxes, Row::FieldPanel, Row::Outlines, Row::MenuMotion, Row::Glyphs }) row(r);
++        if (tab == Tab::Display) for (Row r : { Row::UiStyle, Row::TextBoxes, Row::FieldPanel, Row::PanelSpot, Row::Outlines, Row::MenuMotion, Row::Glyphs }) row(r);
 +        else if (tab == Tab::Battle) for (Row r : { Row::HdBattle, Row::Speed, Row::GameEffects, Row::GameBattleStyle }) row(r);
 +        else if (tab == Tab::Gameplay) for (Row r : { Row::Instant, Row::GameTextSpeed }) row(r);
 +        return out;
@@ -13662,7 +13899,7 @@ index 03387da..584e925 100644
          switch (tab)
          {
          case Tab::Display:
-@@ -121,7 +136,7 @@ namespace SettingsMenu
+@@ -121,12 +137,15 @@ namespace SettingsMenu
      {
          switch (row)
          {
@@ -13671,7 +13908,15 @@ index 03387da..584e925 100644
          case Row::Font: return s.gameFont ? 0 : 1;   // the list reads Original, Nunito
          case Row::MenuSize: return (int)s.menuSize;
          case Row::MenuMotion: return s.menuMotion <= 2 ? s.menuMotion : 0;   // 0 full, 1 reduced, 2 off
-@@ -160,7 +175,7 @@ namespace SettingsMenu
+         case Row::Rotom: return s.rotomStyle <= 2 ? s.rotomStyle : 0;
+         case Row::Outlines: return s.outlines ? 1 : 0;
++#if SD_GEN6
++        case Row::PanelSpot: return (int)s.panelSpot;
++#endif
+         case Row::Fps60: return s.fps60 ? 1 : 0;
+         case Row::Glyphs: return (int)s.glyphs;
+         case Row::Shape: return s.aspect > 2.0f ? 1 : 0;
+@@ -160,12 +179,15 @@ namespace SettingsMenu
          const bool on = v != 0;
          switch (row)
          {
@@ -13680,7 +13925,15 @@ index 03387da..584e925 100644
          case Row::Font: s.gameFont = v == 0; break;
          case Row::MenuSize: s.menuSize = (MenuSize)v; break;
          case Row::MenuMotion: s.menuMotion = (uint8_t)v; s.reducedMotion = on; break;
-@@ -198,6 +213,7 @@ namespace SettingsMenu
+         case Row::Rotom: s.rotomStyle = (uint8_t)v; break;
+         case Row::Outlines: s.outlines = on; break;
++#if SD_GEN6
++        case Row::PanelSpot: s.panelSpot = (PanelSpot)v; break;
++#endif
+         case Row::Fps60: s.fps60 = on; break;
+         case Row::Glyphs: s.glyphs = (GlyphFamily)v; break;
+         case Row::Shape: s.aspect = on ? 21.0f / 9.0f : 16.0f / 9.0f; break;
+@@ -198,6 +220,7 @@ namespace SettingsMenu
          const RowDef &d = Def(row);
          if (!d.key || value < 0 || value >= d.count) return 0;
          out[0] = { d.section, d.key, d.ini[value] };
@@ -13688,7 +13941,7 @@ index 03387da..584e925 100644
          if (row != Row::Speed) return 1;
          out[1] = { "speed", "battle_bars", d.ini[value] };
          return 2;
-@@ -353,16 +369,16 @@ namespace SettingsMenu
+@@ -353,16 +376,16 @@ namespace SettingsMenu
          {
              const Row row = items[st.sel].row;
              const int cur = values[(int)row];
@@ -375628,10 +375881,10 @@ index 0000000..1c2dfe7
 +#endif
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..f770e5e
+index 0000000..399d245
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1073 @@
+@@ -0,0 +1,1091 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -375976,32 +376229,34 @@ index 0000000..f770e5e
 +#include "gen6_map_cases.inc"
 +#include "gen6_title_cases.inc"
 +
-+    {   // The field panel: the gem, live HP, and where each sign leads; only its own places take a finger.
++    for (int corner = 0; corner < 3; corner++) {   // The field panel: the small map, live HP, and where each sign leads; only its own places take a finger.
++        const int gx = corner ? 6 : 88, gy = corner == 2 ? 222 : 16;
 +        const Settings had = GetSettings();
-+        Settings s = had; s.uiStyle = UiStyle::Region; SetSettings(s); Host::App(true, true);
++        Settings s = had; s.uiStyle = UiStyle::Region; s.panelSpot = (PanelSpot)corner; SetSettings(s); Host::App(true, true);
 +        std::map<u32, u8> live;      // the game goes on under it
 +        bool open = true; int reads = 0;
-+        const G::MemRead look = [&](u32 a, void *d, u32 n) { reads++; if (!open) return false; if (!h.mem.Read(a, d, n)) return false; for (u32 i = 0; i < n; i++) { const auto f = live.find(a + i); if (f != live.end()) ((u8 *)d)[i] = f->second; } return true; };
++        u16 place = 0; const u32 zoneAt = G::Locate([&](u32 a, void *d, u32 n) { return h.mem.Read(a, d, n); }).data + G::Addr::DataZone;
++        const G::MemRead look = [&](u32 a, void *d, u32 n) { reads++; if (!open) return false; if (place != 0) { const u32 v = a == zoneAt ? 0x70000000u : a == 0x700094C0u ? 0x70001000u : a == 0x7000101Cu ? place : 0u; if (v != 0) { memcpy(d, &v, n); return true; } } if (!h.mem.Read(a, d, n)) return false; for (u32 i = 0; i < n; i++) { const auto f = live.find(a + i); if (f != live.end()) ((u8 *)d)[i] = f->second; } return true; };
 +        G::Dock dock; G::Pictures none; dock.Setup(look, &h.text, none);
 +        using D = G::Dock; u64 t = 1000;
 +        const auto frames = [&](bool free, int n) { while (n--) { t += 16; dock.Step(free, t); } };
 +        const auto lists = [&] { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, D::Area(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); dock.Draw(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
 +        const auto says = [&](const std::string &what) { const std::vector<u8> l = lists(); for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
 +        CHECK(D::Area().w < 360 && D::Area().h < 200);      // or the app darkens the game behind it
-+        frames(true, 10); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); frames(true, 20); CHECK(dock.Shown() && !dock.Open());
-+        CHECK(!says("151/173") && dock.Tap(200, 120, t) == D::Hit::None && dock.Tap(40, 90, t) == D::Hit::None && !dock.Open());
-+        CHECK(dock.Tap(16, 42, t) == D::Hit::Gem && dock.Open() && dock.Moving(t) && dock.Team().size() == 6); t += 2000;
++        frames(true, 10); CHECK(!dock.Shown() && dock.Tap(gx, gy, t) == D::Hit::None); frames(true, 20); CHECK(dock.Shown() && !dock.Open());
++        CHECK(!says("151/173") && dock.Tap(200, 120, t) == D::Hit::None && dock.Tap(60, 90, t) == D::Hit::None && !dock.Open());
++        CHECK(dock.Tap(gx, gy, t) == D::Hit::Gem && dock.Open() && dock.Moving(t) && dock.Team().size() == 6); t += 2000;
 +        CHECK(!dock.Moving(t) && dock.Team()[0].name == "Marshy" && dock.Team()[0].hp == 151 && dock.Team()[3].hp == 0 && dock.Team()[5].egg);
 +        CHECK(says("Marshy") && says("151/173") && says("62/131") && says("0/124") && says("PSN") && says("Egg") && says("Map"));
 +        // Every finger: the three signs, the team for the Party, the gem, nothing in the middle of the picture.
-+        { int hits[5] = {}; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) { D copy = dock; const D::Hit hit = copy.Tap(x, y, t); hits[(int)hit]++; CHECK(hit == D::Hit::None || (x < 92 && y < D::Area().Bottom() - 2)); }
++        { int hits[5] = {}; for (int y = 0; y < 240; y++) for (int x = 0; x < 400; x++) { D copy = dock; const D::Hit hit = copy.Tap(x, y, t); hits[(int)hit]++; CHECK(hit == D::Hit::None || (x > gx - 30 && x < gx + 88 && y >= D::Area().y && (corner == 2 || y < D::Area().Bottom() - 2))); }
 +          CHECK(hits[(int)D::Hit::Gem] > 300 && hits[(int)D::Hit::Bag] > 400 && hits[(int)D::Hit::Map] > 400 && hits[(int)D::Hit::Party] > 4000); }
 +        // Nothing is read while it is closed or something else is up; a read that fails keeps what it had.
 +        u32 was = dock.Version(); frames(true, 200); CHECK(dock.Version() == was);
 +        open = false; frames(true, 200); CHECK(dock.Team().size() == 6 && dock.Version() == was); open = true;
 +        { std::mt19937 r(5); for (int round = 0; round < 400; round++) { live.clear(); for (const auto &m : h.mem.rs) for (int i = 0; i < 40; i++) live[m.at + r() % (u32)m.d.size()] = (u8)r(); frames(true, 31); for (const D::Mon &m : dock.Team()) CHECK(m.egg || (m.hp <= m.max && m.max > 0)); if (round % 20 == 0) lists(); } live.clear(); frames(true, 31); CHECK(dock.Team()[0].hp == 151); }
-+        frames(false, 1); CHECK(!dock.Shown() && dock.Tap(16, 42, t) == D::Hit::None); reads = 0; frames(false, 200); CHECK(reads == 0);
-+        frames(true, 30); CHECK(dock.Shown() && dock.Open()); dock.Tap(16, 42, t); CHECK(!dock.Open()); t += 2000; reads = 0; frames(true, 200); CHECK(reads == 0);
++        frames(false, 1); CHECK(!dock.Shown() && dock.Tap(gx, gy, t) == D::Hit::None); reads = 0; frames(false, 200); CHECK(reads == 0);
++        frames(true, 30); CHECK(dock.Shown() && dock.Open()); dock.Tap(gx, gy, t); CHECK(!dock.Open()); t += 2000; reads = 0; frames(true, 200); CHECK(reads < 600);
 +        {   // With a controller: ZR, Left and Right, A or B.
 +            CHECK(!dock.Open() && dock.Press(false, K::A | K::B | K::Right, t) == D::Hit::None && !dock.Marked() && !dock.Open());
 +            const auto sign = [&](u32 keys) { t += 400; return dock.Press(false, keys, t); };
@@ -376012,8 +376267,24 @@ index 0000000..f770e5e
 +            turn(); CHECK(sign(K::B) == D::Hit::None && !dock.Marked() && !dock.Open()); turn(); turn(); CHECK(!dock.Marked() && !dock.Open());
 +            turn(); CHECK(sign(K::Up) == D::Hit::None && sign(K::Down) == D::Hit::None && dock.Marked());
 +            frames(false, 1); CHECK(!dock.Marked() && !dock.Open() && turn() == D::Hit::None && !dock.Marked()); frames(true, 30); CHECK(dock.Shown() && !dock.Marked() && !dock.Open());     // somebody talks: gone, and not back by itself
-+            dock.Tap(16, 42, t); CHECK(dock.Open()); turn(); CHECK(dock.Open() && dock.Marked()); sign(K::B); CHECK(dock.Open() && !dock.Marked()); turn(); dock.Tap(60, 60, t); CHECK(!dock.Marked() && dock.Open());     // open by finger: B leaves it open, a finger takes the mark off
++            dock.Tap(gx, gy, t); CHECK(dock.Open()); turn(); CHECK(dock.Open() && dock.Marked()); sign(K::B); CHECK(dock.Open() && !dock.Marked()); turn(); dock.Tap(gx + 44, corner == 2 ? 130 : 60, t); CHECK(!dock.Marked() && dock.Open());     // open by finger: B leaves it open, a finger takes the mark off
 +            turn(); turn(); CHECK(!dock.Open()); t += 2000;
++        }
++        CHECK(!dock.Open() && dock.Turn(t) && dock.Open() && !dock.Marked()); t += 2000; CHECK(says("151/173") && dock.Turn(t) && !dock.Open()); t += 2000;     // L on the phone: as a tap on the gem
++        dock.Press(true, 0, t); CHECK(!dock.Turn(t) && dock.Marked()); dock.Press(true, 0, t); t += 2000;
++        {   // Another place: the gem keeps away from its name for a moment, a panel that is open stays.
++            live.clear(); dock.Set(D::Mode::Button); frames(true, 400); CHECK(dock.Shown() && !dock.Open()); const auto gem = lists();
++place = SD_GEN6 == 1 ? 204 : 8; frames(true, 7); const auto road = lists(); CHECK(road != gem); place++; frames(true, 7); if (corner == 2) CHECK(lists() == road); frames(true, 260); CHECK(lists() == road);     // its second name is the same place
++            place = SD_GEN6 == 1 ? 172 : 10; frames(true, 7); CHECK(lists() != road);
++            if (corner != 2) CHECK(dock.Tap(gx, gy, t) == D::Hit::None && !dock.Open());
++            frames(true, 260); CHECK(lists() != road && lists() != gem); const auto town = lists(); place = 2; frames(true, 300); CHECK(lists() == town);     // nowhere on the map: where you were last
++            place = SD_GEN6 == 1 ? 172 : 10; frames(true, 300); CHECK(dock.Tap(gx, gy, t) == D::Hit::Gem && dock.Open()); t += 2000;
++            const auto wide = lists(); place = SD_GEN6 == 1 ? 170 : 6; frames(true, 7); CHECK(lists() != wide && dock.Open()); dock.Tap(gx, gy, t); CHECK(!dock.Open()); frames(true, 400);
++        }
++        {   // Every place the map has: inside its picture, and nothing of it past the layer's list.
++            dock.Set(D::Mode::Open); frames(true, 30); int known = 0;
++            for (u16 line = 0; line < 400; line++) { G::MiniMap::Spot at; if (!G::MiniMap::Find(line, at)) continue; known++; CHECK(at.place >= 0 && std::fabs(at.x) < 190.f && at.y > -130.f && at.y < 155.f); place = line; frames(true, 7); lists(); }
++            CHECK(known >= 130); place = 0; dock.Set(D::Mode::Button); frames(true, 30);
 +        }
 +        dock.Set(D::Mode::Off); frames(true, 60); CHECK(!dock.Shown()); dock.Set(D::Mode::Open); frames(true, 60); CHECK(dock.Shown() && dock.Open() && says("151/173"));
 +        // Straight to a page, and with one B out again; opened with X, B still leads to the X menu.
@@ -376449,7 +376720,7 @@ index 0000000..f770e5e
 +            u32 asked = 0;
 +            for (int tab = 0; tab < 3; tab++)
 +            {
-+                for (int row = 0; row < 6; row++)
++                for (int row = 0; row < 7; row++)
 +                {
 +                    for (u32 k : { K::Left, K::Right, K::Right, K::A })
 +                    {
@@ -376469,7 +376740,7 @@ index 0000000..f770e5e
 +                h.menu.Press(K::R, now);
 +            }
 +            CHECK(asked == 7); std::vector<int> seen(S::RowCount); for (auto &x : set) seen[(int)x.first]++;
-+            for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::TextBoxes, S::Row::FieldPanel, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
++            for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::MenuMotion, S::Row::Glyphs, S::Row::HdBattle, S::Row::TextBoxes, S::Row::FieldPanel, S::Row::PanelSpot, S::Row::Speed, S::Row::Instant }) CHECK(seen[(int)r] > 0);
 +            // Every tab and every value by finger.
 +            s = GetSettings(); s.uiStyle = (UiStyle)style; SetSettings(s); set.clear(); h.menu.Press(K::L, now); h.menu.Press(K::L, now);
 +            for (int y = 2; y < 240; y += 5) for (int x = 2; x < 400; x += 7) { const G::Order o = h.menu.Tap(x, y, now); if (h.menu.Waiting()) h.menu.Done(o, true, now); if (h.menu.Now() != G::Page::Options) { CHECK(o.kind == G::Order::None || o.kind == G::Order::Open); h.menu.Open(now, true); break; } }
@@ -376477,7 +376748,7 @@ index 0000000..f770e5e
 +            if (h.menu.Now() == G::Page::Options) { const G::Order o = h.menu.Press(K::Start, now); CHECK(o.kind == G::Order::Open && o.entry == G::Entry::Options); h.menu.Done(o, false, now); h.menu.Press(K::B, now); CHECK(h.menu.Now() == G::Page::X && h.menu.Describe().find("options") != std::string::npos); }
 +        }
 +        // What the choices say in the ini comes back as the same choices.
-+        for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::MenuMotion, S::Row::Glyphs, S::Row::Speed, S::Row::Instant })
++        for (S::Row r : { S::Row::UiStyle, S::Row::Outlines, S::Row::PanelSpot, S::Row::MenuMotion, S::Row::Glyphs, S::Row::Speed, S::Row::Instant })
 +            for (int v = 0; v < S::Def(r).count; v++)
 +            {
 +                std::string text = "[controls]\npanel_key = L+R\n\n[scenes]\n; DllBattle = panel\n"; S::IniWrite w[2]; const int n = S::IniWrites(r, v, w); CHECK(n >= 1);
@@ -377450,7 +377721,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..0c49433
+index 0000000..d33019d
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -377474,8 +377745,8 @@ index 0000000..0c49433
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.17.2", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.15.2", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.18.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.16.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
