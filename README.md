@@ -12,6 +12,8 @@ Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your o
 
 ## Download
 
+> **Platforms:** iPhone / iPad only right now (Stars Emulator TestFlight, `.starsmod`). Windows / Mac / Android support is being worked on, not ready yet. The `.starsmod` file will not install on PC.
+
 Grab the `.starsmod` from Releases, import your own game dump in the Stars app, add the mod and enable it. Cart version only — do not install a game update.
 
 
