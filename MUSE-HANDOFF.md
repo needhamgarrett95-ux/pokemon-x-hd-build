@@ -3,21 +3,20 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.14.5, a test build. Branch only: no release, nothing posted.** It replaces 0.16.4 / 0.14.4, which crash at boot ("Emulation stopped ... PANIC").
+**This is 0.14.6, a test build. Branch only: no release, nothing posted.** After Garrett's recording of 0.16.5 / 0.14.5 (both start again):
 
-- **Boot crash:** the last build let the mod start with no wait at all, while the game was still setting itself up. It waits half a second again, and then until the game itself is ready.
-- Everything else from the last build is the same: Alpha Sapphire's intro film covered and skipped, the calmer title, no old map screen when the map opens.
+- **Map:** the game's old map screen still flashed for about 0.2 seconds. Our map page now comes up the moment Map is picked in our menu, and a thread of the mod keeps it there while the game loads.
+- **Alpha Sapphire, START:** the title could hang after START. The likely cause: we ended the opening film in its first frames, before its music had begun, and the title then waited for that music to end. The film now runs three seconds behind our title before it is skipped. Should the title still wait for more than four seconds, the mod moves it on.
+- The log now names every step of the title after START ("title: step ...").
 
-**Bart:** push this kit to a new branch called `test-0.14.5`, not to main. Please take the builds of 0.16.4 and 0.14.4 down from the test list, so nobody installs them.
+**Bart:** push this kit to a new branch called `test-0.14.6`, not to main. All changes are inside the patch.
 
-All tests pass on a computer and the code compiles for the 3DS. A boot crash can't be seen by those tests: **only the phone can tell.**
+All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. Start the game three times in a row, from tapping it to "Press Start".
-2. START, Continue, load the save.
-3. Open and close the map twice.
-
-If something is off: a screenshot and `stars-x.log`, please.
+1. Start the game, press START as soon as it says so, Continue, load the save. Alpha Sapphire: three times.
+2. Open and close the map three times.
+3. Alpha Sapphire: if it hangs again, wait ten seconds, close the game and send `stars-x.log`.
 
 ## Muse: build it
 

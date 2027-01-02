@@ -1195,10 +1195,10 @@ index 0000000..243f7d0
 +}
 diff --git a/plugin/Includes/Gen6Map.hpp b/plugin/Includes/Gen6Map.hpp
 new file mode 100644
-index 0000000..aef15df
+index 0000000..52d93fd
 --- /dev/null
 +++ b/plugin/Includes/Gen6Map.hpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +#pragma once
 +
 +// The region's map (DllTownmap.cro: the X menu's Map, and Fly) in HD. The map itself is the game's own, live: the app shows the
@@ -1278,22 +1278,23 @@ index 0000000..aef15df
 +    // `scene`: the running GameProc.
 +    bool ReadMap(const MemRead &read, u32 scene, MapSeen &out);
 +
-+    // From the moment the game goes to its map until it can be read (`up`), once per visit, and not for longer than `Longest`:
-+    // a map that can't be read is the game's own.
++    // From the moment the map is asked for in our menu (`asked`, until the game has left the field) or the game goes to it by itself
++    // (`there`) until it can be read (`up`), once per visit, and not for longer than `Longest`: a map that can't be read is the game's own.
 +    class MapWait
 +    {
 +    public:
 +        static const u64 Longest = 2500;
-+        bool Step(bool there, bool up, u64 now)
++        bool Step(bool asked, bool there, bool up, u64 now)
 +        {
-+            if (!there) m_since = 0, m_had = false;
-+            else if (m_since == 0) m_since = now == 0 ? 1 : now;
++            if (!there && !asked) m_since = 0, m_had = false;
++            else if (m_since == 0 || (there && !m_there)) m_since = now == 0 ? 1 : now;
++            m_there = there;
 +            if (up) m_had = true;
-+            return there && !m_had && now < m_since + Longest;
++            return (there || asked) && !m_had && now < m_since + Longest;
 +        }
 +    private:
 +        u64 m_since = 0;
-+        bool m_had = false;
++        bool m_had = false, m_there = false;
 +    };
 +
 +    class MapPage
@@ -2122,10 +2123,10 @@ index 0000000..7852662
 +}
 diff --git a/plugin/Includes/Gen6Title.hpp b/plugin/Includes/Gen6Title.hpp
 new file mode 100644
-index 0000000..c583ac0
+index 0000000..b54ec83
 --- /dev/null
 +++ b/plugin/Includes/Gen6Title.hpp
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,74 @@
 +#pragma once
 +
 +// The mods' own start screens, Project Delta (Alpha Sapphire) and Project Helix (X), over the game's opening and title: a painted
@@ -2153,6 +2154,8 @@ index 0000000..c583ac0
 +        // Alpha Sapphire opens with a film of models instead, a screen of its own (DllFieldDemo, as the story's scenes): its class;
 +        // +0x24 -> +0x14 -> +0 its player, whose +0 is how it was called (+0x17: keys may end it), +0x98 counts once it is over.
 +        static const u32 VtDemo = 0x318C, DemoCall = 0x17, DemoOver = 0x98;
++        // After START it leaves by itself: 4, then 5 until the picture is dark and the music has stopped (two checks), 6 to 8 clearing up.
++        static const u32 Leaves = 5;
 +        static const u32 Runs = 3;                                  // State: waiting for START
 +        static const u32 FilmScene = 0x44, FilmState = 0xA49;       // the opening film: 1 it plays, 2 it fades, 3 over
 +    }
@@ -2161,6 +2164,7 @@ index 0000000..c583ac0
 +        bool film = false, title = false;       // which of the module's two screens runs
 +        bool plays = false;                     // the film can be skipped now
 +        bool ready = false;                     // the title takes START
++        u32 stateAt = 0, state = 0;             // where its step stands, and which
 +    };
 +    TitleSeen ReadTitle(const MemRead &read, u32 proc);
 +
@@ -2181,7 +2185,7 @@ index 0000000..c583ac0
 +        static UI::Rect Area(void);
 +        void Draw(UI::Canvas &canvas, u64 now, const char *version) const;
 +
-+        static const u64 Repeat = 1000, Held = 60, Patience = 12000, Fade = 450, Loading = 20000, Reveal = 1200, Glide = 750, Wait = 7000, Grace = 1500, Step1 = 50;
++        static const u64 Repeat = 1000, Held = 60, Patience = 12000, Fade = 450, Loading = 20000, Reveal = 1200, Glide = 750, Wait = 7000, Grace = 1500, Step1 = 50, Film = SD_GEN6 == 1 ? 3000 : 0, Stuck = 4000;
 +    private:
 +        // Where the name stands; it glides from one to the next.
 +        enum Place { Full, Menu };
@@ -2193,7 +2197,7 @@ index 0000000..c583ac0
 +        Pose m_from = Pose{ 1.f, 960.f, 411.f };
 +        u64 m_turnAt = 0, m_titleAt = 0, m_menuAt = 0, m_promptAt = 0;
 +        bool m_on = false, m_ready = false, m_past = false;     // m_past: the game went on from its title
-+        u64 m_at = 0, m_readyAt = 0, m_pressAt = 0, m_leftAt = 0, m_last = 0;
++        u64 m_at = 0, m_readyAt = 0, m_pressAt = 0, m_leftAt = 0, m_last = 0, m_filmAt = 0;
 +    };
 +}
 +}
@@ -2641,7 +2645,7 @@ index 29d5f8f..393390c 100644
  { "t_mon_dark", 592, 160, -3, -3, 598, 170 },
  { "t_mon_dragon", 592, 160, -3, -3, 598, 170 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..f78fee5 100644
+index 2fd9395..cef01f6 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2655,11 +2659,11 @@ index 2fd9395..f78fee5 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.16.5
++SAPPHIRE_VERSION ?= 0.16.6
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.14.5
++SAPPHIRE_VERSION ?= 0.14.6
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -6118,10 +6122,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..b0bb94f
+index 0000000..f92ba8a
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2059 @@
+@@ -0,0 +1,2088 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -6674,6 +6678,7 @@ index 0000000..b0bb94f
 +    static G::Talk s_talk;                  // the field's text box and choices; on layers of their own
 +    static G::Talk s_behind;                // a second one's, above the first
 +    static G::HallCard s_hall;              // the PC's Hall of Fame
++    static const UI::Layer *s_roundLayer = nullptr;      // its list, while it is shown
 +    static G::MapPage s_map;                // round the game's map of the region
 +    static G::Title s_title;                // our own start screen
 +    static std::atomic<bool> s_titleDraws(false);
@@ -6784,6 +6789,7 @@ index 0000000..b0bb94f
 +            was = true;
 +            layer.Present(fb);
 +        };
++        s_roundLayer = nullptr;
 +        show(s_box, s_boxOn, s_boxVersion, on && s_talk.Shown(), s_talk.TalkArea(), s_talk.TalkMoves(now), 0);
 +        show(s_list, s_listOn, s_listVersion, on && s_talk.Choosing(), G::Talk::ListArea(), s_talk.ListMoves(now), 1);
 +        show(s_card, s_cardOn, s_cardVersion, on && s_talk.LevelShown(), G::Talk::LevelArea(), s_talk.LevelMoves(now), 2);
@@ -6795,6 +6801,7 @@ index 0000000..b0bb94f
 +        show(s_first, s_firstOn, s_firstVersion, on && s_start.Shown(), s_start.Area(), s_start.Moving(now), 5);
 +        show(s_fame, s_fameOn, s_fameVersion, on && s_hall.Shown(), G::HallCard::Area(), s_hall.Moving(now), 6);
 +        show(s_round, s_roundOn, s_roundVersion, on && s_map.Shown(), G::MapPage::Area(), s_map.Moving(now), 7);
++        s_roundLayer = s_roundOn ? &s_round : nullptr;
 +        s_lock.Unlock();
 +    }
 +
@@ -7447,6 +7454,8 @@ index 0000000..b0bb94f
 +    // The map of the region: in its window the game's own, round it our page with the words of its top screen. True: ours stands.
 +    static G::MapSeen s_mapSeen;
 +    static bool s_mapOn = false;
++    static std::atomic<bool> s_mapHold(false);      // the page is up and the game may stop making frames: TitleThread keeps it
++    static bool s_mapAsked = false, s_mapWas = false;
 +    static bool s_mapEarly = false;         // the page stands, empty, before the map can be read
 +    static void MapFrame(const G::Flow::In &in)
 +    {
@@ -7456,9 +7465,14 @@ index 0000000..b0bb94f
 +        static G::MapReader s_map_;
 +        static G::MapDrawn s_drawn;
 +        static G::MapWait s_wait;
-+        const bool early = s_wait.Step(in.scene == "DllTownmap", s_mapSeen.up, osGetTime());
++        const bool there = in.scene == "DllTownmap";
++        // Asked for in our menu: from then on, through the load. Over when the menu is there again, or the game has come to rest elsewhere.
++        if (s_mapAsked && (s_flow.Now() == G::Flow::Phase::Menu || s_flow.Now() == G::Flow::Phase::Native || s_flow.Now() == G::Flow::Phase::Field)) s_mapAsked = false;
++        const bool early = s_wait.Step(s_mapAsked && !there && !s_mapWas, there, s_mapSeen.up, osGetTime());
++        s_mapWas = s_mapAsked && (there || s_mapWas);      // been there: the way back isn't a way in
 +        bool on = false;
-+        if (in.scene != "DllTownmap" || !in.hd || !s_textBoxes || !UI::Record::HostDrawsSlices() || !UI::Record::HostPlacesFlyingMap()) { s_missed = 0; s_mapSeen = G::MapSeen(); }
++        const bool can = in.hd && s_textBoxes && UI::Record::HostDrawsSlices() && UI::Record::HostPlacesFlyingMap();
++        if (!there || !can) { s_missed = 0; s_mapSeen = G::MapSeen(); s_mapEarly = on = can && early; }
 +        else
 +        {
 +            if (G::ReadMap(G::GameMemory, s_sceneAt, s_read))
@@ -7485,6 +7499,7 @@ index 0000000..b0bb94f
 +            s_map.Map(s_drawn);
 +        }
 +        s_mapOn = on;
++        s_mapHold.store(on && s_mapEarly, std::memory_order_relaxed);
 +        PanelSetFlyingMap(on);
 +    }
 +    // Our start screen, over the game's opening and title.
@@ -7508,6 +7523,15 @@ index 0000000..b0bb94f
 +        {
 +            SceneName();        // where it is now: the film and the title have the same name
 +            seen = G::ReadTitle(G::GameMemory, s_sceneAt);
++            // Its way out after START, in the log; and if it waits there for good, on: what it waits for (the music's end) won't come.
++            static u32 s_step = 0;
++            static u64 s_stepAt = 0;
++            if (seen.state != s_step) { s_step = seen.state; s_stepAt = now; if (s_step > G::TitleAt::Runs) Log(Utils::Format("title: step %lu", s_step)); }
++            else if (SD_GEN6 == 1 && s_step == G::TitleAt::Leaves && seen.stateAt != 0 && now > s_stepAt + G::Title::Stuck)
++            {
++                *(volatile u32 *)seen.stateAt = G::TitleAt::Leaves + 1;
++                Log("title: it waited for its music, on");
++            }
 +            static int s_told = -1;
 +            const int is = seen.film ? 1 : seen.ready ? 3 : seen.title ? 2 : 0;
 +            if (is != s_told) { s_told = is; Log(is == 1 ? "title: film" : is == 2 ? "title: starting" : is == 3 ? "title: ready" : "title: can't be read"); }
@@ -7555,7 +7579,16 @@ index 0000000..b0bb94f
 +                }
 +            }
 +            else if (pressing) { ButtonsActionSet(0); ButtonsActionFrame(); pressing = false; }
-+            svcSleepThread((past ? 250LL : 15LL) * 1000000LL);
++            // The map's page through its load: the app takes a list away that isn't shown again within 150 ms.
++            if (s_mapHold.load(std::memory_order_relaxed) && (u32)now - s_shownAt.load(std::memory_order_relaxed) > 45)
++            {
++                if (s_lock.TryLock() == 0)
++                {
++                    if (s_roundLayer != nullptr) s_roundLayer->Present(UI::Surface());
++                    s_lock.Unlock();
++                }
++            }
++            svcSleepThread((past ? 40LL : 15LL) * 1000000LL);
 +        }
 +    }
 +
@@ -7763,7 +7796,7 @@ index 0000000..b0bb94f
 +        in.beat = beats != s_beatSeen;
 +        s_beatSeen = beats;
 +        in.event = MenuEvent();
-+        if (++s_sceneAge >= 4 || s_scene.empty())
++        if (++s_sceneAge >= 4 || s_scene.empty() || s_mapAsked || s_flow.Now() == G::Flow::Phase::Away)
 +        {
 +            s_sceneAge = 0;
 +            s_scene = SceneName();
@@ -7868,7 +7901,7 @@ index 0000000..b0bb94f
 +                const bool opened = s_order.kind == G::Order::Open || s_order.kind == G::Order::Map;
 +                Lock lock(s_lock);
 +                s_menu->Done(s_order, s_orderOk, now);
-+                if (opened && s_orderOk) { s_menu->Close(); s_flow.Launched(); }
++                if (opened && s_orderOk) { s_menu->Close(); s_flow.Launched(); s_mapAsked = s_order.kind == G::Order::Map; s_mapWas = false; }
 +                s_stage.store(Nothing, std::memory_order_release);
 +            }
 +            else if (s_stage.load(std::memory_order_acquire) == Posted && now - s_postedAt > 3000)
@@ -11527,10 +11560,10 @@ index 0000000..0223ec6
 +}
 diff --git a/plugin/Sources/Gen6Title.cpp b/plugin/Sources/Gen6Title.cpp
 new file mode 100644
-index 0000000..a25a241
+index 0000000..ccb1b25
 --- /dev/null
 +++ b/plugin/Sources/Gen6Title.cpp
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,240 @@
 +// The mods' own start screens (Gen6Title.hpp).
 +
 +#include "Gen6Title.hpp"
@@ -11596,6 +11629,7 @@ index 0000000..a25a241
 +        }
 +        if (!out.title) return out;
 +        out.ready = word(proc + TitleAt::View, view) && word(view, its) && its == table - TitleAt::VtTitle + TitleAt::VtView && word(view + TitleAt::State, state) && state >= TitleAt::Runs && state < 100;
++        if (out.ready) { out.stateAt = view + TitleAt::State; out.state = state; }
 +        return out;
 +    }
 +
@@ -11668,7 +11702,10 @@ index 0000000..a25a241
 +        if ((title || now >= m_at + Loading) && !m_ready) { m_ready = true; m_readyAt = now; }
 +        if (pressed && m_ready && (m_pressAt == 0 || now > m_pressAt + Patience)) m_pressAt = now;
 +        // The film: START ends it, as the player's would.
-+        if (seen.film) return seen.plays && (now - m_at) % 700 < 2 * Held;
++        // Alpha Sapphire's only once it has run for a moment: ended in its first frames, before its music had begun, the title after
++        // it waited for that music for good (0.16.5, "hangs after START").
++        if (!seen.film || !seen.plays) m_filmAt = 0; else if (m_filmAt == 0) m_filmAt = now;
++        if (seen.film) return seen.plays && now >= m_filmAt + Film && (now - m_at) % 700 < 2 * Held;
 +        // Nothing moves on, and it isn't the title: what stands there is for the player to see.
 +        if (none && m_pressAt != 0 && now >= m_pressAt + Patience) { m_past = true; m_leftAt = now; return false; }
 +        // Their own press went through to the game; from then on once a second, until its menu comes.
@@ -219729,10 +219766,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..7ebb036
+index 0000000..0af6d99
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,326 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -219881,7 +219918,11 @@ index 0000000..7ebb036
 +starts only what the sky needs (settings, the record block, the pad hook, the thread) and holds the rest back until the game runs its first screen, or until
 +those five seconds are over. The system's font isn't asked for before that either.
 +
-+**Map, opening:** the game shows its top screen some 0.2 s before the map can be read; our empty page stands from the start of `DllTownmap` (`MapWait`, 2.5 s at most).
++**Map, opening:** the game shows its top screen some 0.2 s before the map can be read, right after a load in which it makes no frames. Our empty page stands from
++the moment our menu's order was taken (`MapWait`, `s_mapAsked`; by itself from the start of `DllTownmap`; 2.5 s at most), kept by `TitleThread` while there are no frames.
++
++**Title, START in Alpha Sapphire:** its steps (`TitleDisp +0x70`): 3 waits for A (0x10) or START (0x1000), 4, 5 until the fade is done and sound 0 has stopped (`0x44E408`), 6 to 8 clearing
++up. The film is skipped after `Title::Film` ms, not at once; step 5 for longer than `Title::Stuck` is moved on.
 +
 +**Layouts:** the root pane of a lower screen's layout stands at (0, -290). The game's own "where is this pane" leaves the root out; so does `MapReader`.
 +
@@ -220793,10 +220834,10 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_map_cases.inc b/plugin/tests/gen6_map_cases.inc
 new file mode 100644
-index 0000000..4cd9151
+index 0000000..1dd2670
 --- /dev/null
 +++ b/plugin/tests/gen6_map_cases.inc
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,69 @@
 +    {   // The region's map (Gen6Map.hpp): its top screen's words, made up the way the module leaves them, and the page round the map.
 +        namespace M = G::MapAt; namespace P = G::PcAt; std::map<u32, u8> m;
 +        const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
@@ -220842,7 +220883,9 @@ index 0000000..4cd9151
 +            {   const std::map<u32, u8> good = m; std::mt19937 r(5); for (int i = 0; i < 1500; i++) { for (int j = 0; j < 3; j++) { auto it = m.lower_bound(Rt + r() % 0x6000); if (it != m.end()) it->second = (u8)r(); } if (i % 3 == 0) finder.Forget(); G::MapDrawn x; if (finder.Read(read, Base, Pi, x)) { G::MapPage page; page.Map(x); page.Step(full, true, true, 5000); static int own = 0; const int slot = UI::Record::Begin(&own, G::MapPage::Area(), 0); std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; UI::Canvas cv(sf); cv.SetRecord(slot); page.Draw(cv, 5100); UI::Record::Hide(&own); } m = good; } }
 +            finder.Forget(); CHECK(finder.Read(read, Base, Pi, map));
 +            {   // Our empty page before the map can be read: at once, once a visit, never for good.
-+                G::MapWait w; CHECK(!w.Step(false, false, 1000)); CHECK(w.Step(true, false, 1017) && w.Step(true, false, 2000)); CHECK(!w.Step(true, true, 2017) && !w.Step(true, false, 2034)); CHECK(!w.Step(false, false, 2050) && w.Step(true, false, 2067) && !w.Step(true, false, 2067 + G::MapWait::Longest));
++                G::MapWait w; CHECK(!w.Step(false, false, false, 1000)); CHECK(w.Step(false, true, false, 1017) && w.Step(false, true, false, 2000)); CHECK(!w.Step(false, true, true, 2017) && !w.Step(false, true, false, 2034)); CHECK(!w.Step(false, false, false, 2050) && w.Step(false, true, false, 2067) && !w.Step(false, true, false, 2067 + G::MapWait::Longest));
++                // Asked for in our menu: from there on, and a fresh count once the game is there; the way back isn't one.
++                CHECK(!w.Step(false, false, false, 9000) && w.Step(true, false, false, 9017) && w.Step(true, false, false, 9017 + 2400) && w.Step(false, true, false, 9017 + 2450) && w.Step(false, true, false, 9017 + 4800) && !w.Step(false, true, true, 9017 + 4817) && !w.Step(false, false, false, 9017 + 5000)); CHECK(w.Step(true, false, false, 20000) && !w.Step(true, false, false, 20000 + G::MapWait::Longest));
 +                Host::App(true, true); G::MapPage page; page.Step(G::MapSeen(), true, false, 100); CHECK(page.Shown() && page.Moving(100)); const UI::Rect box = G::MapPage::Area(); static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, box, 0); UI::Canvas cv(sf); cv.SetRecord(slot); page.Draw(cv, 100);
 +                const auto &sl = UI::Record::BlockForTest().slot[slot]; std::vector<u8> l(sl.data, sl.data + sl.used); UI::Record::Hide(&own); CheckPictures(l); DumpBars(3, "map-early", { l }); }
 +            for (int z = 0; z < 2; z++) for (const bool fly : { false, true }) { Host::App(true, true); Settings q = GetSettings(); q.uiStyle = UiStyle::Region; SetSettings(q); G::MapPage page; G::MapSeen at = full; at.fly = fly; page.Map(z ? s_near : map); page.Step(at, true, true, 5000); static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, G::MapPage::Area(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); page.Draw(cv, 9300);
@@ -222446,7 +222489,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/plugin/tests/gen6_title_cases.inc b/plugin/tests/gen6_title_cases.inc
 new file mode 100644
-index 0000000..c99099d
+index 0000000..b5b9f29
 --- /dev/null
 +++ b/plugin/tests/gen6_title_cases.inc
 @@ -0,0 +1,50 @@
@@ -222466,7 +222509,7 @@ index 0000000..c99099d
 +            const G::MemRead read = [&](u32 a, void *to, u32 n) { for (u32 i = 0; i < n; i++) { const auto it = m.find(a + i); if (it == m.end()) return false; ((u8 *)to)[i] = it->second; } return true; };
 +            CHECK(!G::ReadTitle(read, Proc).title); put(Mod + 0x80, 0x44584946, 4); put(Proc, Mod + A::VtFilm, 4); CHECK(G::ReadTitle(read, Proc).film && !G::ReadTitle(read, Proc).plays);
 +            put(Proc + A::FilmScene, Vi, 4); put(Vi, Mod + A::VtScene, 4); put(Vi + A::FilmState, 0, 1); CHECK(!G::ReadTitle(read, Proc).plays); put(Vi + A::FilmState, 1, 1); CHECK(G::ReadTitle(read, Proc).plays); put(Proc, Mod + A::VtFilmBase, 4); CHECK(G::ReadTitle(read, Proc).plays); put(Vi + A::FilmState, 2, 1); CHECK(G::ReadTitle(read, Proc).film && !G::ReadTitle(read, Proc).plays);
-+            put(Proc, Mod + A::VtTitle, 4); G::TitleSeen q = G::ReadTitle(read, Proc); CHECK(q.title && !q.film && !q.ready); put(Proc + A::View, Vi, 4); put(Vi, Mod + A::VtView, 4); put(Vi + A::State, 2, 4); CHECK(!G::ReadTitle(read, Proc).ready); put(Vi + A::State, 3, 4); CHECK(G::ReadTitle(read, Proc).ready); put(Vi + A::State, 5, 4); CHECK(G::ReadTitle(read, Proc).ready); put(Vi, 5, 4); CHECK(G::ReadTitle(read, Proc).title && !G::ReadTitle(read, Proc).ready);
++            put(Proc, Mod + A::VtTitle, 4); G::TitleSeen q = G::ReadTitle(read, Proc); CHECK(q.title && !q.film && !q.ready); put(Proc + A::View, Vi, 4); put(Vi, Mod + A::VtView, 4); put(Vi + A::State, 2, 4); CHECK(!G::ReadTitle(read, Proc).ready); put(Vi + A::State, 3, 4); CHECK(G::ReadTitle(read, Proc).ready); put(Vi + A::State, 5, 4); CHECK(G::ReadTitle(read, Proc).ready && G::ReadTitle(read, Proc).state == 5 && G::ReadTitle(read, Proc).stateAt == Vi + A::State); put(Vi, 5, 4); CHECK(G::ReadTitle(read, Proc).title && !G::ReadTitle(read, Proc).ready);
 +            (void)Sc;
 +#if SD_GEN6 == 1
 +            {   // Alpha Sapphire's film: a screen of its own, skipped while its caller lets keys end it; the same module in the story is not ours.
@@ -222474,13 +222517,13 @@ index 0000000..c99099d
 +                put(Proc + 0x24, D, 4); put(D + 0x14, 0, 4); CHECK(!G::ReadTitle(read, Proc).plays); put(D + 0x14, D + 0x20, 4); put(D + 0x20, D + 0x40, 4); put(D + 0x40, D + 0x200, 4); put(D + 0x40 + A::DemoOver, 0, 4); put(D + 0x200 + A::DemoCall, 0, 1); CHECK(!G::ReadTitle(read, Proc).plays);
 +                put(D + 0x200 + A::DemoCall, 1, 1); CHECK(G::ReadTitle(read, Proc).plays); put(D + 0x40 + A::DemoOver, 1, 4); CHECK(G::ReadTitle(read, Proc).film && !G::ReadTitle(read, Proc).plays);
 +                G::Title o; u64 n = 100; int got = 0; G::TitleSeen w; const auto step = [&](const char *scene, int k) { for (int i = 0; i < k; i++) { n += 17; got += o.Step(scene, true, false, n, w); } };
-+                step("", 200); CHECK(o.Waits() && got == 0); w.film = w.plays = true; for (int i = 0; i < 100; i++) { step("DllFieldDemo", 1); CHECK(o.Waits()); } CHECK(got >= 10); w = G::TitleSeen(); got = 0; step("", 30); CHECK(o.Waits()); w.title = w.ready = true; step("DllTitle", 100); CHECK(o.Waits() && got == 0);
++                step("", 200); CHECK(o.Waits() && got == 0); w.film = w.plays = true; for (int i = 0; i < 170; i++) { step("DllFieldDemo", 1); CHECK(o.Waits()); } CHECK(got == 0); for (int i = 0; i < 120; i++) { step("DllFieldDemo", 1); CHECK(o.Waits()); } CHECK(got >= 10); w = G::TitleSeen(); got = 0; step("", 30); CHECK(o.Waits()); w.title = w.ready = true; step("DllTitle", 100); CHECK(o.Waits() && got == 0);
 +                w = G::TitleSeen(); step("DllStartMenu", 200); step("DllField", 100); CHECK(!o.Shown()); w.film = w.plays = true; step("DllFieldDemo", 200); CHECK(!o.Shown() && got == 0); }
 +#endif
 +            {   // The game holds everything up for a moment while ours comes in: it goes on where it was.
 +                G::Title o; u64 n = 100; for (int i = 0; i < 12; i++) { n += 17; o.Step("", true, false, n); } n += 2000; o.Step("", true, false, n); CHECK(o.Moving(n)); for (int i = 0; i < 80; i++) { n += 17; o.Step("", true, false, n); } CHECK(!o.Moving(n)); }
 +            G::TitleSeen film, soon, logo; film.film = film.plays = true; soon.title = logo.title = logo.ready = true; G::Title s; u64 t = 100; int held = 0, splash = 0; const auto go = [&](const G::TitleSeen &w, int n) { held = 0; for (int i = 0; i < n; i++) { t += 17; held += s.Step("DllTitle", true, false, t, w); } };
-+            go(film, 200); CHECK(held >= 20 && held < 60); film.plays = false; go(film, 100); CHECK(held == 0); go(soon, 60); CHECK(held == 0 && s.Waits()); go(logo, 2000); CHECK(held == 0 && s.Waits() && !s.Moving(t)); (void)splash;
++            go(film, 100); CHECK(SD_GEN6 == 1 ? held == 0 : held >= 10); go(film, 240); CHECK(held >= 20 && held < 80); film.plays = false; go(film, 100); CHECK(held == 0); go(soon, 60); CHECK(held == 0 && s.Waits()); go(logo, 2000); CHECK(held == 0 && s.Waits() && !s.Moving(t)); (void)splash;
 +            // Into the menu and back: one sky throughout.
 +            const auto menu = [&](bool card, int n) { for (int i = 0; i < n; i++) { t += 17; CHECK(!s.Step("DllStartMenu", true, false, t, G::TitleSeen(), card)); } }; menu(false, 30); CHECK(s.Shown() && !s.Waits()); menu(true, 400); CHECK(s.Shown() && !s.Waits() && !s.Moving(t)); go(soon, 20); CHECK(s.Shown() && s.Waits() && held == 0); menu(true, 60); menu(false, 200); CHECK(!s.Shown()); menu(true, 2); CHECK(s.Shown() && !s.Waits()); for (int i = 0; i < 60; i++) { t += 17; s.Step("DllField", true, false, t); } CHECK(!s.Shown()); }
 +        const Settings had = GetSettings();
@@ -222651,7 +222694,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..4b6afb8
+index 0000000..86fdae8
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -222675,8 +222718,8 @@ index 0000000..4b6afb8
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.5", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.5", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.16.6", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.14.6", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
