@@ -11,13 +11,11 @@ The HD menu system, assets and plugin framework are theirs (GPL-3.0). This is a 
 Pokemon is Nintendo/Game Freak/The Pokemon Company. Not affiliated. Bring your own legally dumped game — no game files included.
 
 
-## ⚠️ iPhone / iPad only right now
+## Platforms
 
-**Sorry to everyone who tried this on PC, Mac or Android and it did not work. That is on us for not saying it clearly.**
+**iPhone / iPad:** use the `.starsmod` file in the Stars Emulator app. **PC / Mac:** experimental and untested. Use the PC-Mac zip from Releases, not the `.starsmod`, and follow README-FIRST inside. **Android:** not ready yet.
 
-Right now this only installs on **iPhone / iPad** in the Stars Emulator TestFlight app, using the `.starsmod` file. That file will not install on PC.
-
-Windows / Mac / Android support is being worked on. This page will be updated when it is tested and ready.
+Sorry to everyone who tried the iOS file on PC/Mac/Android before this was clear.
 
 ## Download
 
@@ -27,7 +25,7 @@ Grab the `.starsmod` from Releases, import your own game dump in the Stars app, 
 
 ## Roadmap / progress log
 
-Updated as test builds land. Public download is still the old build until the new one is phone-proven together.
+Updated as builds land.
 
 ### Public now
 - **0.14.6 beta** Prism Gold theme, HD title/Continue/map/battle/text/PC/save, EV/IV. iPhone/iPad proven. PC/Mac experimental pack attached, untested.
@@ -50,13 +48,13 @@ Updated as test builds land. Public download is still the old build until the ne
 ### Next
 - Trainer Card, keyboard/naming, shops.
 - Remaining screens: PSS, contests, and anything still falling back to game screen.
-- Windows/Mac/Android packs after asset path is confirmed and tested. Sorry again to PC players who tried the iOS file.
+- PC/Mac pack is out for testing, feedback wanted. Android not ready yet.
 - Later: Throwback theme (OG X/Y UI style), easy Pokemon Y content merge (exclusives/encounters/Megas/items), follower Pokemon investigation.
 
 ### Known bugs / watching
 - Fly map bugs in test builds.
 - Startup performance after title splash, being tuned.
-- PC/Mac/Android install not ready yet.
+- PC/Mac pack out for testing, feedback wanted. Android not ready yet.
 
 No dates promised. Each piece ships only after real phone proof.
 
