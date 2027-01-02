@@ -414,12 +414,104 @@ index 0000000..28b55c3
 +    bool ItemIconIndex(const MemRead &read, u16 item, u16 &icon);
 +}
 +}
+diff --git a/plugin/Includes/Gen6Bars.hpp b/plugin/Includes/Gen6Bars.hpp
+new file mode 100644
+index 0000000..25e44c8
+--- /dev/null
++++ b/plugin/Includes/Gen6Bars.hpp
+@@ -0,0 +1,86 @@
++#pragma once
++
++// A battle's HP bars in HD: name, level, HP, EXP, what ails or strengthens it, and the Poke Balls of both parties, with Ultra
++// Sun's plates (Screens/BattleHud.hpp). The game's own run on, hidden: it says which are there, and how far HP and EXP have
++// got on their way. Single and double battles; the others keep the game's. Docs: ALPHA-SAPPHIRE.md, "HP bars".
++// Pure, as Gen6Battle.hpp: tests/gen6_bars_cases.inc runs it on made-up memory.
++
++#include "Gen6.hpp"
++#include "Gen6Battle.hpp"
++#include "Gen6Menu.hpp"
++#include "Screens/BattleHud.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    // btl::BtlvGaugeBase / BtlvGaugeSelf, the same in both games: six places on the battle's screens, ours even, theirs odd.
++    namespace BarAt
++    {
++        static const u32 Fighter = 0x0C, Hidden = 0x34, Hp = 0x3C, Exp = 0x54;
++        // btl::BtlvUiGauge, whose picture the bars are parts of; a fighter: the one it passes for, its marks.
++        static const u32 Picture = 0x14, Guise = 0x04, Flags = 0x1B, Stages = 0x104;
++    }
++
++    struct BarSeen
++    {
++        bool shown = false;
++        u32 mon = 0;                // PokemonParam: whom it shows (a disguised one: whom it passes for)
++        u16 hp = 0, max = 0;        // hp: as far as the game's bar has got
++        u8 level = 0, status = 0;
++        std::int8_t stages[7] = {};
++        int exp = -1;               // 0 to 1000, -1: not on this one
++        bool operator==(const BarSeen &o) const;
++    };
++    struct BarsSeen
++    {
++        bool known = false;         // a battle whose bars these are
++        u32 layout = 0;             // the work behind the game's picture of them all
++        bool two = false, wild = true;
++        BarSeen bar[4];             // 0, 2 ours; 1, 3 theirs
++        struct Ball { u32 mon = 0; u16 hp = 0, max = 0; u8 status = 0; } own[6], foe[6];
++        u8 ownCount = 0, foeCount = 0;
++        bool Any(void) const { return bar[0].shown || bar[1].shown || bar[2].shown || bar[3].shown; }
++    };
++    bool ReadBars(const MemRead &read, const BattleSnap &battle, BarsSeen &out);
++
++    class Bars
++    {
++    public:
++        static const int Count = 4;
++        void Setup(const MemRead &read, const Library *text, const Pictures &pictures = Pictures()) { m_read = read; m_text = text; m_pic = pictures; }
++        // Once a frame. `choosing`: FIGHT and the others are up (the Poke Balls show then); `covered`: the party or the Bag
++        // stands over the right half; `card`: the level-up card does.
++        void Step(const BarsSeen &seen, u64 now, bool choosing, bool covered, bool card);
++        void Leave(void);
++        bool Any(void) const { return Shown(0) || Shown(1) || Shown(2) || Shown(3); }
++        bool Shown(int i) const { return m_seen.bar[i].shown && !(i == 1 && m_covered) && !(i == 3 && (m_covered || m_card)); }
++        u32 Version(int i) const { return m_version[i]; }
++        bool Moving(int i, u64 now) const;
++        UI::Rect Area(int i) const;
++        void Draw(int i, UI::Canvas &canvas, u64 now) const;
++        // Ours stand this much higher than Ultra Sun's (1080p px): these games' text box has the bottom edge.
++        static constexpr float Lift = 234.f;
++        const Screens::Hud::HpPlate &Plate(int i) const { return m_plate[i]; }
++
++    private:
++        void Name(int i);
++        void Touch(void) { for (u32 &v : m_version) v++; }
++        bool OwnBalls(void) const;
++        bool FoeBalls(void) const { return m_choosing && !m_seen.wild && m_seen.foeCount > 0; }
++        MemRead m_read;
++        const Library *m_text = nullptr;
++        Pictures m_pic;
++        BarsSeen m_seen;
++        Screens::Hud::HpPlate m_plate[4];
++        u32 m_named[4] = {};
++        u16 m_icon[4] = {}, m_ballIcon[6] = {};
++        u32 m_ballMon[6] = {};
++        bool m_egg[6] = {}, m_iconIn[10] = {};
++        bool m_choosing = false, m_covered = false, m_card = false, m_entered = false;
++        u64 m_inAt = 0, m_upAt[4] = {};
++        u32 m_version[4] = { 1, 1, 1, 1 };
++        int m_style = -1;
++    };
++}
++}
 diff --git a/plugin/Includes/Gen6Battle.hpp b/plugin/Includes/Gen6Battle.hpp
 new file mode 100644
-index 0000000..52e71d5
+index 0000000..6eb61de
 --- /dev/null
 +++ b/plugin/Includes/Gen6Battle.hpp
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,193 @@
 +#pragma once
 +
 +// The HD battle buttons over Alpha Sapphire's own battle (docs/ALPHA-SAPPHIRE.md): FIGHT / BAG / POKEMON / RUN and the
@@ -456,6 +548,8 @@ index 0000000..52e71d5
 +        static const int ForgetParts = 3;
 +        // What it says (btl::BtlvUiMsgWin) and the level-up card (BtlvUiLvupWin), inside the screens object; the battle's own note
 +        // of the step it took last (behind a word of its code), and the two that go with the card's second page.
++        // The HP bars: their picture's owner (btl::BtlvUiGauge), the list of the six, the two kinds (one of ours alone has EXP).
++        static const u32 Gauge = 0x288, VtGauge = 0xE517C, BarList = 0x8E4, VtBar = 0xE52F0, VtBarOwn = 0xE5324;
 +        static const u32 TalkWin = 0x3DC, VtTalkWin = 0xE52A0, TalkOn = 0xC9, TalkAsks = 0xCC;
 +        static const u32 LevelWin = 0x584, VtLevelWin = 0xE557C, LevelMon = 0xC0, LevelGains = 0xC4;
 +        static const u32 StepPool = 0x400B4, StepAt = 0x64, StepTotals[2] = { 0x15B7, 0x15BE };
@@ -465,6 +559,7 @@ index 0000000..52e71d5
 +                         VtPockets = 0xDB2AC, VtItems = 0xDB608, VtItem = 0xDB5E4, VtQuestion = 0xDB590;
 +        static const u32 ScreensSize = 0x280, PartyOwner[2] = { 0xA8, 0x140 }, BagNow = 0x1EC, QuestionNow = 0x23C, ForgetNow = 0x268;
 +        static const int ForgetParts = 2;
++        static const u32 Gauge = 0x280, VtGauge = 0xDA9B4, BarList = 0x798, VtBar = 0xDAB18, VtBarOwn = 0xDAB4C;
 +        static const u32 TalkWin = 0x3A0, VtTalkWin = 0xDAAC8, TalkOn = 0x95, TalkAsks = 0x98;
 +        static const u32 LevelWin = 0x4DC, VtLevelWin = 0xDAD7C, LevelMon = 0x8C, LevelGains = 0x90;
 +        static const u32 StepPool = 0x3C97C, StepAt = 0x6C, StepTotals[2] = { 0x14C0, 0x14C7 };
@@ -480,7 +575,7 @@ index 0000000..52e71d5
 +        // Question: one of two answers.
 +        enum class Page : u8 { None, Command, Moves, Party, Choice, Summary, Bag, Pick, Question };
 +        bool in = false;            // a battle whose every part is where it should be
-+        u32 base = 0, screens = 0;  // DllBattle, and what its windows hang on
++        u32 base = 0, screens = 0, main = 0;    // DllBattle, what its windows hang on, and the battle's main part
 +        Page page = Page::None;     // which of the two waits for a choice
 +        u8 mode = 0;                // 0 single; 1 double, 2 triple, 3 rotation, 4 horde
 +        bool prompt = false;        // the Bag, a party list or a question is up
@@ -1647,7 +1742,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..7e61679 100644
+index 2fd9395..c5edf59 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -1661,11 +1756,11 @@ index 2fd9395..7e61679 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.8.1
++SAPPHIRE_VERSION ?= 0.9.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.6.1
++SAPPHIRE_VERSION ?= 0.7.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -1695,7 +1790,7 @@ index 2fd9395..7e61679 100644
 +ifneq ($(SD_GEN6),0)
 +SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
 +                  Buttons.cpp Cursor.cpp Demo.cpp Design.cpp Device.cpp DexStyled.cpp Font.cpp Game.cpp \
-+                  GameAssets.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp Gen6Talk.cpp \
++                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Speed.cpp Gen6Stubs.cpp Gen6Talk.cpp \
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
 +                  PartyMenu.cpp PartyStyled.cpp PerfGate.cpp PlateKit.cpp PokeIcons.cpp PokedexList.cpp Raster.cpp \
 +                  Record.cpp RomfsText.cpp Scene.cpp ScreenBuffer.cpp Settings.cpp SettingsFile.cpp SettingsMenu.cpp SettingsMenuView.cpp Slices.cpp \
@@ -1786,12 +1881,289 @@ index 8acf604..60517b2 100644
  
      const GameInfo *DetectGame(void)
      {
+diff --git a/plugin/Sources/Gen6Bars.cpp b/plugin/Sources/Gen6Bars.cpp
+new file mode 100644
+index 0000000..5a8f023
+--- /dev/null
++++ b/plugin/Sources/Gen6Bars.cpp
+@@ -0,0 +1,271 @@
++// A battle's HP bars in HD (Gen6Bars.hpp).
++
++#include "Gen6Bars.hpp"
++
++#include <algorithm>
++#include <cstring>
++
++#include "Settings.hpp"
++#include "UI/Record.hpp"
++#include "UI/Region.hpp"
++#include "UI/StyleD.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    namespace Hud = Screens::Hud;
++
++    static u32 Get32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
++    static bool Word(const MemRead &read, u32 at, u32 &out)
++    {
++        u8 raw[4];
++        if (!read(at, raw, 4)) return false;
++        out = Get32(raw);
++        return true;
++    }
++    static bool Honey(void) { return GetSettings().uiStyle == UiStyle::Honeycomb; }
++    static Hud::Look LookNow(void) { return Honey() ? Hud::Look::E : Hud::Look::D; }
++    static bool Still(void) { return UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Full; }
++    static float Seconds(u64 since, u64 now) { return now > since ? (float)(now - since) / 1000.f : 0.f; }
++
++    bool BarSeen::operator==(const BarSeen &o) const
++    {
++        return shown == o.shown && mon == o.mon && hp == o.hp && max == o.max && level == o.level && status == o.status && exp == o.exp
++               && std::equal(stages, stages + 7, o.stages);
++    }
++
++    // btl::BTL_POKEPARAM: max +0xE, HP +0x10, level +0x18, conditions from +0x20, stages +0x104 (0 to 12, 6 none).
++    static bool Body(const u8 *raw, u16 &hp, u16 &max, u8 &level, u8 &status)
++    {
++        max = (u16)(raw[0xE] | raw[0xF] << 8);
++        hp = (u16)(raw[0x10] | raw[0x11] << 8);
++        level = raw[0x18];
++        status = 0;
++        for (u8 sick = 1; sick <= 5 && status == 0; sick++) if ((Get32(raw + 0x1C + 4 * sick) & 7) != 0) status = sick;
++        return max != 0 && hp <= max && level >= 1 && level <= 100;
++    }
++
++    static u8 Team(const MemRead &read, u32 party, BarsSeen::Ball out[6])
++    {
++        u8 raw[Battle::PartySize], body[0x34];
++        if (!read(party, raw, sizeof(raw)) || raw[0x18] < 1 || raw[0x18] > 6) return 0;
++        for (u8 i = 0; i < raw[0x18]; i++)
++        {
++            const u32 fighter = Get32(raw + 4 * i);
++            u8 level = 0;
++            if (fighter == 0 || !read(fighter, body, sizeof(body)) || (out[i].mon = Get32(body)) == 0 || !Body(body, out[i].hp, out[i].max, level, out[i].status)) return 0;
++        }
++        return raw[0x18];
++    }
++
++    bool ReadBars(const MemRead &read, const BattleSnap &battle, BarsSeen &out)
++    {
++        namespace B = Battle;
++        out = BarsSeen();
++        if (!battle.in || battle.mode > 1 || battle.main == 0) return false;
++        u32 gauge = 0, picture = 0, list[6] = {}, view = 0, owner = 0, setup = 0;
++        u8 raw[24], kind = 0xFF, client = 0xFF;
++        if (!Word(read, battle.screens + B::Gauge, gauge) || gauge != battle.base + B::VtGauge || !Word(read, battle.screens + B::Gauge + BarAt::Picture, picture) || picture == 0
++            || !Word(read, picture + 4, out.layout) || out.layout == 0 || !read(battle.screens + B::BarList, raw, sizeof(raw)))
++            return false;
++        for (int i = 0; i < 6; i++) list[i] = Get32(raw + 4 * i);
++        // What kind: 0 a wild one. The way the view's own getter goes.
++        if (!Word(read, battle.screens, view) || !Word(read, view + 0xC, owner) || owner == 0 || !Word(read, owner + 0x10, setup) || setup == 0 || !read(setup, &kind, 1)) return false;
++        out.wild = kind == 0;
++        out.two = battle.mode == 1;
++        for (int i = 0; i < (out.two ? 4 : 2); i++)
++        {
++            u8 bar[0x5C], body[0x10C];
++            u32 fighter = 0;
++            if (list[i] == 0 || !read(list[i], bar, 0x54)) return false;
++            const bool self = Get32(bar) == battle.base + B::VtBarOwn;
++            if (!self && Get32(bar) != battle.base + B::VtBar) return false;
++            if (self && !read(list[i], bar, sizeof(bar))) return false;
++            if ((fighter = Get32(bar + BarAt::Fighter)) == 0) continue;
++            if (bar[BarAt::Hidden] != 0) continue;
++            BarSeen &b = out.bar[i];
++            u16 hp = 0;
++            if (!read(fighter, body, sizeof(body)) || !Body(body, hp, b.max, b.level, b.status)) return false;
++            b.mon = Get32(body);
++            if (Get32(body + BarAt::Guise) != 0 && (body[BarAt::Flags] & 0x40) != 0) b.mon = Get32(body + BarAt::Guise);
++            if (b.mon == 0) return false;
++            b.hp = (u16)std::min<u32>(Get32(bar + BarAt::Hp), b.max);
++            for (int k = 0; k < 7; k++) b.stages[k] = body[BarAt::Stages + k] <= 12 ? (std::int8_t)(body[BarAt::Stages + k] - 6) : (std::int8_t)0;
++            if (self) b.exp = (int)std::min<u32>(Get32(bar + BarAt::Exp), 100) * 10;
++            b.shown = true;
++        }
++        const u32 parties = battle.main + B::MainParties;
++        if (read(battle.main + B::MainClient, &client, 1) && client < 2)
++        {
++            out.ownCount = Team(read, parties + client * B::PartySize, out.own);
++            if (!out.wild) out.foeCount = Team(read, parties + (client ^ 1) * B::PartySize, out.foe);
++        }
++        out.known = true;
++        return true;
++    }
++
++    // --- The page ---
++
++    bool Bars::OwnBalls(void) const
++    {
++        const PartyBarMode mode = GetSettings().partyBar;
++        return m_seen.ownCount > 0 && (mode == PartyBarMode::Always || (mode == PartyBarMode::Menu && m_choosing));
++    }
++
++    void Bars::Leave(void)
++    {
++        if (!m_seen.known && !m_entered) return;
++        m_seen = BarsSeen();
++        m_entered = m_choosing = m_covered = m_card = false;
++        std::fill(m_named, m_named + 4, 0u);
++        std::fill(m_ballMon, m_ballMon + 6, 0u);
++        Touch();
++    }
++
++    // Who it is: read once, when somebody new stands there (or the same one changed level or its maximum: it evolved or so).
++    void Bars::Name(int i)
++    {
++        Hud::HpPlate &p = m_plate[i];
++        p = Hud::HpPlate();
++        m_icon[i] = 0;
++        Pk7 mon;
++        if (!ReadMon(m_read, m_seen.bar[i].mon, mon) || mon.form == Pk7Form::Invalid) { m_named[i] = 0; return; }
++        char nick[3 * 13 + 1];
++        Utf16ToUtf8(mon.nickname, 13, nick, sizeof(nick));
++        p.name = nick;
++        p.gender = mon.gender <= 1 ? mon.gender : (u8)2;
++        p.shiny = mon.shiny;
++        p.pokerus = (i & 1) == 0 && (mon.pokerus & 0xF) != 0;
++        if (m_text != nullptr)
++        {
++            if (p.name.empty()) p.name = m_text->Species(mon.species);
++            const Personal &own = m_text->Of(mon.species, mon.altForm);
++            if ((i & 1) != 0 && own.read) { p.types[0] = own.types[0]; p.types[1] = own.types[1]; }
++        }
++        // The game's own mark: one of these was caught before. In the wild only.
++        if ((i & 1) != 0 && m_seen.wild && mon.species >= 1 && mon.species <= LastSpecies)
++        {
++            const Dex dex = ReadDex(m_read, Locate(m_read));
++            p.caught = dex.read && dex.state[mon.species] == Seen::Caught;
++        }
++        if (m_pic.icon) m_icon[i] = m_pic.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, false);
++        m_named[i] = m_seen.bar[i].mon;
++    }
++
++    void Bars::Step(const BarsSeen &seen, u64 now, bool choosing, bool covered, bool card)
++    {
++        if (!seen.known) { Leave(); return; }
++        const BarsSeen was = m_seen;
++        m_seen = seen;
++        const int style = (int)GetSettings().uiStyle;
++        if (choosing != m_choosing || covered != m_covered || card != m_card || style != m_style || was.two != seen.two) Touch();
++        m_choosing = choosing;
++        m_covered = covered;
++        m_card = card;
++        m_style = style;
++        if (!m_entered && seen.Any()) { m_entered = true; m_inAt = now; }
++        for (int i = 0; i < Count; i++)
++        {
++            const BarSeen &b = seen.bar[i], &a = was.bar[i];
++            if (!b.shown) { if (a.shown) m_version[i]++; continue; }
++            if (!a.shown) m_upAt[i] = now;
++            if (!(a == b)) m_version[i]++;
++            if (m_named[i] != b.mon || a.max != b.max || a.level != b.level) { Name(i); m_version[i]++; }
++            Hud::HpPlate &p = m_plate[i];
++            p.level = b.level;
++            p.hp = b.hp;
++            p.maxHp = b.max;
++            p.exp = b.exp;
++            p.status = b.status;
++            std::copy(b.stages, b.stages + 7, p.stages);
++        }
++        bool balls = was.ownCount != seen.ownCount || was.foeCount != seen.foeCount;
++        for (int i = 0; i < 6; i++)
++        {
++            const auto other = [](const BarsSeen::Ball &x, const BarsSeen::Ball &y) { return x.mon != y.mon || x.hp != y.hp || x.max != y.max || x.status != y.status; };
++            balls = balls || other(was.own[i], seen.own[i]) || other(was.foe[i], seen.foe[i]);
++            if (i < seen.ownCount && m_ballMon[i] != seen.own[i].mon)
++            {
++                Pk7 mon;
++                if (!ReadMon(m_read, seen.own[i].mon, mon) || mon.form == Pk7Form::Invalid) continue;
++                m_ballMon[i] = seen.own[i].mon;
++                m_egg[i] = mon.isEgg;
++                m_ballIcon[i] = m_pic.icon ? m_pic.icon(mon.species, mon.altForm, mon.gender < 2 ? mon.gender : (u8)0, mon.isEgg) : (u16)0;
++                balls = true;
++            }
++        }
++        if (balls && (OwnBalls() || FoeBalls())) Touch();
++        // Honeycomb has their pictures.
++        if (Honey() && m_pic.load)
++        {
++            u16 wanted[10] = {};
++            bool ready[10] = {};
++            for (int i = 0; i < 4; i++) wanted[i] = seen.bar[i].shown ? m_icon[i] : (u16)0;
++            for (int i = 0; i < 6; i++) wanted[4 + i] = i < seen.ownCount && OwnBalls() ? m_ballIcon[i] : (u16)0;
++            m_pic.load(wanted, ready, 10);
++            if (!std::equal(ready, ready + 10, m_iconIn)) { std::copy(ready, ready + 10, m_iconIn); Touch(); }
++        }
++    }
++
++    bool Bars::Moving(int i, u64 now) const
++    {
++        if (!Shown(i)) return false;
++        Hud::Clock c;
++        c.shown = Seconds(m_inAt, now);
++        c.reduced = Still();
++        return Hud::PlatesEntering(c) || Seconds(m_upAt[i], now) < 0.2f;
++    }
++
++    static const float Up = Bars::Lift * 240.f / 1080.f;
++
++    UI::Rect Bars::Area(int i) const
++    {
++        const bool foe = (i & 1) != 0;
++        const Hud::Look look = LookNow();
++        UI::Rect r = m_seen.two ? Hud::DoublesPlateBox(foe, i >> 1, foe ? i == 3 : i == 0, look) : foe ? Hud::FoePlateBox(true, look) : Hud::PlayerPlateBox(look);
++        if (!foe) r.y -= (int)Up;
++        return r;
++    }
++
++    void Bars::Draw(int i, UI::Canvas &canvas, u64 now) const
++    {
++        if (!Shown(i)) return;
++        const bool foe = (i & 1) != 0;
++        const UI::Region::Scope region(GetSettings().uiStyle == UiStyle::Region);
++        const Hud::Look look = LookNow();
++        if (!foe) UI::Record::Lift(canvas.RecordSlot(), -(float)(int)Up);
++        Hud::Clock c;
++        c.shown = Seconds(m_inAt, now);
++        c.reduced = Still();
++        Hud::PlateMotion motion = Hud::PlateMotionAt(c, foe, look);
++        // They come in once a battle; after that they only step aside for an attack, as the game's do.
++        if (!Hud::PlatesEntering(c)) motion.alpha = motion.railAlpha = std::min(1.f, Seconds(m_upAt[i], now) / 0.15f);
++
++        Hud::Ball rail[6];
++        Hud::PartyGem gems[6];
++        int count = 0;
++        const bool here = !m_seen.two || i == 0 || i == 3;
++        if (here && (foe ? FoeBalls() : OwnBalls()))
++        {
++            count = foe ? m_seen.foeCount : m_seen.ownCount;
++            for (int k = 0; k < count; k++)
++            {
++                const BarsSeen::Ball &b = foe ? m_seen.foe[k] : m_seen.own[k];
++                const bool egg = !foe && m_egg[k];
++                rail[k] = egg ? Hud::Ball::Empty : b.hp == 0 ? Hud::Ball::Fainted : b.status != 0 ? Hud::Ball::Status : Hud::Ball::Ok;
++                gems[k].present = true;
++                gems[k].egg = egg;
++                gems[k].icon = !foe && m_iconIn[4 + k] ? m_ballIcon[k] : (u16)0;
++                gems[k].hp = b.hp;
++                gems[k].maxHp = b.max;
++            }
++        }
++        Hud::HpPlate p = m_plate[i];
++        p.icon = m_iconIn[i] ? m_icon[i] : (u16)0;
++        if (m_seen.two) Hud::DrawDoublesPlate(canvas, p, look, foe, i >> 1, rail, count, 1.f, &motion, foe ? nullptr : gems);
++        else if (foe) Hud::DrawFoePlate(canvas, p, look, rail, count, 1.f, &motion);
++        else Hud::DrawPlayerPlate(canvas, p, look, rail, count, 1.f, &motion, gems);
++    }
++}
++}
 diff --git a/plugin/Sources/Gen6Battle.cpp b/plugin/Sources/Gen6Battle.cpp
 new file mode 100644
-index 0000000..0753ad5
+index 0000000..d1b8c9f
 --- /dev/null
 +++ b/plugin/Sources/Gen6Battle.cpp
-@@ -0,0 +1,1023 @@
+@@ -0,0 +1,1024 @@
 +// The HD battle buttons over Alpha Sapphire's own battle (Gen6Battle.hpp).
 +
 +#include "Gen6Finger.hpp"
@@ -2058,6 +2430,7 @@ index 0000000..0753ad5
 +        s.in = true;
 +        s.base = base;
 +        s.screens = screens;
++        s.main = main;
 +        s.mode = c[B::ScreensMode];
 +
 +        // Each of these holds the screen it has open first and those it is made of behind: the party lists (one to look,
@@ -4071,10 +4444,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..dbfe2d0
+index 0000000..fe68fbf
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1442 @@
+@@ -0,0 +1,1517 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -4104,6 +4477,7 @@ index 0000000..dbfe2d0
 +#include "Cursor.hpp"
 +#include "Game.hpp"
 +#include "Gen6.hpp"
++#include "Gen6Bars.hpp"
 +#include "Gen6Battle.hpp"
 +#include "Gen6Flow.hpp"
 +#include "Gen6Dock.hpp"
@@ -4548,6 +4922,8 @@ index 0000000..dbfe2d0
 +    static G::BattlePage s_battle;          // the battle's buttons; never up together with the menu
 +    static G::Dock s_dock;                  // the gem and the party's HP while walking; only when neither of them is
 +    static G::Talk s_talk;                  // the field's text box and choices; on layers of their own
++    static G::Bars s_bars;                  // a battle's HP bars, each on a layer of its own
++    static std::atomic<bool> s_barsDraw(false);
 +    static volatile bool s_battleOn = false;
 +    static G::Library *s_library = nullptr;
 +    static UI::GameAssets *s_assets = nullptr;
@@ -4650,10 +5026,53 @@ index 0000000..dbfe2d0
 +        s_lock.Unlock();
 +    }
 +
++    // A layer for each bar: small ones, so the app takes none of them for a menu (G::Dock::Area).
++    static void BarsOnScreen(const Screen &screen)
++    {
++        static UI::Layer s_plate[G::Bars::Count];
++        static u32 s_drawn[G::Bars::Count] = {};
++        static UI::Rect s_at[G::Bars::Count] = {};
++        static bool s_on[G::Bars::Count] = {};
++        const bool on = s_barsDraw.load(std::memory_order_relaxed) && UI::Record::HostActive();
++        if (!on && std::none_of(s_on, s_on + G::Bars::Count, [](bool b) { return b; })) return;
++        const UI::Surface fb = SurfaceFromScreen(screen);
++        if (s_lock.TryLock() != 0)
++        {
++            for (int i = 0; i < G::Bars::Count; i++) if (s_on[i]) s_plate[i].Present(fb);
++            return;
++        }
++        UiInitFont();
++        const u64 now = osGetTime();
++        for (int i = 0; i < G::Bars::Count; i++)
++        {
++            UI::Layer &layer = s_plate[i];
++            if (!on || !s_bars.Shown(i)) { if (s_on[i]) layer.Hide(); s_on[i] = false; continue; }
++            const UI::Rect area = s_bars.Area(i);
++            bool redraw = !s_on[i] || s_drawn[i] != s_bars.Version(i) || s_bars.Moving(i, now);
++            if (!s_on[i] || !layer.Matches(fb) || area.x != s_at[i].x || area.y != s_at[i].y || area.w != s_at[i].w || area.h != s_at[i].h)
++            {
++                layer.Setup(fb, area, 0, nullptr, 0);
++                s_at[i] = area;
++                redraw = true;
++            }
++            if (redraw)
++            {
++                UI::Canvas canvas = layer.Begin();
++                s_bars.Draw(i, canvas, now);
++                // Once more after the last moving frame: that one stands.
++                s_drawn[i] = s_bars.Moving(i, now) ? s_bars.Version(i) - 1 : s_bars.Version(i);
++            }
++            s_on[i] = true;
++            layer.Present(fb);
++        }
++        s_lock.Unlock();
++    }
++
 +    bool Gen6OnScreen(const Screen &screen)
 +    {
 +        if (!screen.IsTop) return false;
-+        TalkOnScreen(screen);      // costs nothing while there is none
++        BarsOnScreen(screen);      // these cost nothing while there are none
++        TalkOnScreen(screen);
 +        static const char *const Owner = "sapphire";
 +        if (!s_layerOn)
 +        {
@@ -4885,6 +5304,7 @@ index 0000000..dbfe2d0
 +    // the finger and where a direction leads are ours while they are up. True while the battle is one we know.
 +    static u32 s_fightBase = 0, s_fightScreens = 0;     // DllBattle and its screens, for what it says (TalkFrame)
 +    static bool s_fightOn = false;                      // the battle is one we know, and ours to draw
++    static G::BattleSnap s_fightSnap;                   // as it was read last (BarsFrame)
 +    static bool BattleFrame(const G::Flow::In &in, u64 now)
 +    {
 +        const bool own = std::any_of(s_ownWindows.begin(), s_ownWindows.end(), [](const G::SceneWindows::value_type &w) { return w.first == "DllBattle"; });
@@ -4897,6 +5317,7 @@ index 0000000..dbfe2d0
 +        if (!on) snap = G::BattleSnap();
 +        else if (fresh) snap = G::ReadBattle(G::GameMemory, s_sceneAt);
 +        s_fightOn = on && snap.in;
++        if (!on || fresh) s_fightSnap = snap;
 +        if (snap.in) { s_fightBase = snap.base; s_fightScreens = snap.screens; }
 +        static std::string s_was;
 +        static int s_press = 0, s_backTo = -1;
@@ -5087,6 +5508,31 @@ index 0000000..dbfe2d0
 +        s_want = hit == G::Dock::Hit::Party ? "pokemon" : hit == G::Dock::Hit::Bag ? "bag" : hit == G::Dock::Hit::Map ? "map" : nullptr;
 +        s_wantAge = 0;
 +        if (s_want != nullptr) Log(std::string("panel: ") + s_want);
++    }
++
++    // A battle's HP bars. The game's are all parts of one picture, hidden as long as ours are there: what it shows before the
++    // first of them (the Poke Balls that roll in) stays its own.
++    static void BarsFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
++    {
++        static bool s_covered = false, s_said = false;
++        static G::BarsSeen seen;
++        using Page = G::BattleSnap::Page;
++        const bool here = in.scene == "DllBattle" && s_fightScreens != 0;
++        const bool ours = here && in.hd && !in.saving && s_fightOn && out.window == G::Window::Off && !s_menu->Shown() && UI::Record::HostDrawsSlices();
++        if (!ours && !s_covered) { seen = G::BarsSeen(); s_barsDraw.store(false, std::memory_order_relaxed); Lock lock(s_lock); s_bars.Leave(); return; }
++        static u32 s_turn = 0;
++        if (here && ((++s_turn & 1) != 0 || !ours)) G::ReadBars(G::GameMemory, s_fightSnap, seen);      // as often as the battle itself moves on
++        const bool any = ours && seen.known && seen.Any();
++        if (here && seen.known) Cover(seen.layout, ours && (any || s_covered));
++        s_covered = ours && seen.known && (any || s_covered);
++        {
++            Lock lock(s_lock);
++            const Page page = s_fightSnap.page;
++            if (ours) s_bars.Step(seen, now, page == Page::Command, page >= Page::Party && page != Page::Question, s_talk.LevelShown());
++            else s_bars.Leave();
++        }
++        s_barsDraw.store(any, std::memory_order_relaxed);
++        if (any && !s_said) { s_said = true; Log(Utils::Format("battle bars: HD, %s, %s, %u and %u balls", seen.two ? "double" : "single", seen.wild ? "wild" : "trainer", (u32)seen.ownCount, (u32)seen.foeCount)); }
 +    }
 +
 +    // The field's text box and lists. The keys stay the game's; a finger anywhere is A for a text, or the row it is on.
@@ -5320,6 +5766,7 @@ index 0000000..dbfe2d0
 +        }
 +
 +        TalkFrame(in, out, now);
++        BarsFrame(in, out, now);
 +        DockFrame(in, out, now);
 +        const bool shown = s_menu->Shown();
 +        if (s_shown && !shown) InputCaptureEndLetGo(AllKeys);       // what is still held stays hidden from the game until let go
@@ -5463,6 +5910,7 @@ index 0000000..dbfe2d0
 +        s_menu = new G::Menu();
 +        s_menu->Setup(G::GameMemory, s_library, PictureSource(), OwnChoices());
 +        s_battle.Setup(G::GameMemory, s_library, PictureSource());
++            s_bars.Setup(G::GameMemory, s_library, PictureSource());
 +        s_dock.Setup(G::GameMemory, s_library, PictureSource());
 +        XMenuInstallStyles();
 +
@@ -80821,10 +81269,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..e263295
+index 0000000..b3b4eea
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,207 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -80966,6 +81414,24 @@ index 0000000..e263295
 +game's own sounds and repeats stay. Right from FIGHT is the one thing it can't say there (the game sends it to POKEMON in code),
 +so directions go through the plugin while the buttons are up.
 +Parties: main `+0x42C + client * 0x1C`; a fighter's moves `+0x11C + 14 i` {u16 id, u8 pp, u8 most}, how many `+0x152`.
++
++### HP bars
++
++`Gen6Bars.*` draws them with Ultra Sun's plates in single and double battles; triple, rotation and horde battles keep the
++game's. The game's run on, hidden, and say what to show. Same in both games but for where they hang on the battle's screens:
++
++| | Alpha Sapphire | X |
++| --- | --- | --- |
++| `btl::BtlvUiGauge` (its picture, `+0x14`, holds every bar and the Poke Balls) | `+0x288`, table `0xE517C` | `+0x280`, `0xDA9B4` |
++| the list of six bars, ours even, theirs odd | `+0x8E4` | `+0x798` |
++| `btl::BtlvGaugeBase`, `BtlvGaugeSelf` (ours alone in a single battle, with EXP) | `0xE52F0`, `0xE5324` | `0xDAB18`, `0xDAB4C` |
++
++A bar: `+0x0C` the fighter, `+0x34` hidden (0: it is there), `+0x3C` HP as far as the bar has got, `+0x54` EXP in percent, the
++same way. The fighter: `+0x04` whom it passes for while `+0x1B` has 0x40, `+0x104` the seven stages (6: none). The setup's
++first byte (view `+0x0C`, `+0x10`) is 0 in the wild: then no Poke Balls of theirs, but the mark for one caught before.
++
++The whole picture is hidden (as the text boxes, by its screen number) from the first bar on. What it shows before that, the Poke
++Balls rolling in at a trainer's, is the game's. Ours stand 234 px (1080p) higher than Ultra Sun's, above the text box.
 +
 +### The panel
 +
@@ -81111,7 +81577,7 @@ index 0000000..c354f9e
 +Compatibility: Any
 +MemorySize: 10MiB
 diff --git a/plugin/tests/Makefile b/plugin/tests/Makefile
-index 0f080de..153f938 100644
+index 0f080de..9baca44 100644
 --- a/plugin/tests/Makefile
 +++ b/plugin/tests/Makefile
 @@ -1394,3 +1394,34 @@ $(OUT)/save_report.inc: cut.py ../Sources/QuickSave.cpp
@@ -81122,7 +81588,7 @@ index 0f080de..153f938 100644
 +# Pokemon Alpha Sapphire's build (SD_GEN6, docs/ALPHA-SAPPHIRE.md): `make -C tests gen6`. Not part of the Ultra Sun run:
 +# the shared screens are compiled with its switch, into objects of their own.
 +G6_SRCS := $(filter-out icon_service_stub.cpp lang_stub.cpp,$(sort $(UI_SRCS) $(SSTY_SRCS) $(BSTY_SRCS) $(PCSTY_SRCS) $(DSTY_SRCS) $(XSTY_SRCS) \
-+  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Lang.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
++  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp)))
 +G6_OBJS := $(patsubst ../Sources/%.cpp,$(OUT)/gen6/%.o,$(G6_SRCS))
 +$(OUT)/gen6/%.o: ../Sources/%.cpp $(wildcard ../Includes/*.hpp ../Includes/Screens/*.hpp ../Includes/UI/*.hpp ../Includes/UI/Region*.inc)
 +	@mkdir -p $(dir $@)
@@ -81149,6 +81615,75 @@ index 0f080de..153f938 100644
 +	$(PYTHON) gen6_fixture.py $(OUT)/gen6x-fixture x
 +	./$(OUT)/gen6_flow_test
 +	./$(OUT)/gen6x_menu_test $(OUT)/gen6x-fixture
+diff --git a/plugin/tests/gen6_bars_cases.inc b/plugin/tests/gen6_bars_cases.inc
+new file mode 100644
+index 0000000..352edaf
+--- /dev/null
++++ b/plugin/tests/gen6_bars_cases.inc
+@@ -0,0 +1,63 @@
++    {   // A battle's HP bars (Gen6Bars.hpp): what the game's say, when they are there, and that ours keep clear of the rest.
++        namespace B = G::Battle; namespace A = G::BarAt; namespace Hud = Screens::Hud;
++        std::map<u32, u8> m; const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
++        const G::MemRead read = [&](u32 a, void *d, u32 n) { if (m.lower_bound(a) == m.end() || m.find(a) == m.end()) return h.mem.Read(a, d, n); for (u32 i = 0; i < n; i++) { const auto f = m.find(a + i); ((u8 *)d)[i] = f == m.end() ? 0 : f->second; } return true; };
++        const u32 Base = 0xA00000, Scr = 0x760000, View = 0x761000, Own = 0x762000, Setup = 0x763000, Main = 0x764000, Pic = 0x765000, Work = 0x766000, Bar = 0x770000, Man = 0x780000, Parties = Main + B::MainParties;
++        u32 mons[6] = {}; const G::Where where = G::Locate(read); CHECK(read(where.party, mons, 24));
++        G::BattleSnap s; s.in = true; s.base = Base; s.screens = Scr; s.main = Main;
++        put(Scr, View, 4); put(View + 0xC, Own, 4); put(Own + 0x10, Setup, 4); put(Setup, 1, 1);
++        put(Scr + B::Gauge, Base + B::VtGauge, 4); put(Scr + B::Gauge + A::Picture, Pic, 4); put(Pic + 4, Work, 4);
++        put(Main + B::MainClient, 0, 1);
++        const auto fighter = [&](int i, u32 mon, int hp, int max, int level, int sick) { const u32 f = Man + 0x1000 * i; put(f, mon, 4); put(f + 4, 0, 4); put(f + 0xE, max, 2); put(f + 0x10, hp, 2); put(f + 0x18, level, 1); put(f + 0x1B, 0, 1); for (int k = 1; k <= 5; k++) put(f + 0x1C + 4 * k, k == sick ? 1 : 0, 4); for (int k = 0; k < 7; k++) put(f + A::Stages + k, 6, 1); return f; };
++        for (int i = 0; i < 6; i++) put(Parties + 4 * i, fighter(i, mons[i], i == 3 ? 0 : 40 + i, 100, 30 + i, i == 1 ? 1 : 0), 4);
++        for (int i = 0; i < 3; i++) put(Parties + B::PartySize + 4 * i, fighter(8 + i, mons[1 + i], i == 1 ? 0 : 90, 120, 50 + i, i == 2 ? 4 : 0), 4);
++        put(Parties + 0x18, 6, 1); put(Parties + B::PartySize + 0x18, 3, 1);
++        const auto bar = [&](int i, bool own, int who, int hidden, int hp) { const u32 b = Bar + 0x100 * i; put(b, Base + (own ? B::VtBarOwn : B::VtBar), 4); put(b + A::Fighter, who < 0 ? 0 : Man + 0x1000 * who, 4); put(b + A::Hidden, hidden, 1); put(b + A::Hp, hp, 4); put(b + A::Exp, 62, 4); put(Scr + B::BarList + 4 * i, b, 4); };
++        bar(0, true, 0, 2, 40); bar(1, false, 8, 1, 90); put(Scr + B::BarList + 20, 0, 4); G::BarsSeen seen;
++        CHECK(G::ReadBars(read, s, seen) && seen.known && !seen.Any() && !seen.wild && !seen.two && seen.layout == Work && seen.ownCount == 6 && seen.foeCount == 3);
++        bar(0, true, 0, 0, 77); put(Man + A::Stages, 8, 1); put(Man + A::Stages + 4, 5, 1);
++        CHECK(G::ReadBars(read, s, seen) && seen.bar[0].shown && !seen.bar[1].shown && seen.bar[0].hp == 77 && seen.bar[0].max == 100 && seen.bar[0].level == 30 && seen.bar[0].exp == 620);
++        CHECK(seen.bar[0].stages[0] == 2 && seen.bar[0].stages[4] == -1 && seen.bar[0].stages[1] == 0 && seen.own[3].hp == 0 && seen.own[1].status == 1 && seen.foe[2].status == 4);
++        bar(1, false, 8, 0, 60); CHECK(G::ReadBars(read, s, seen) && seen.bar[1].shown && seen.bar[1].exp == -1 && seen.bar[1].hp == 60 && seen.bar[1].mon == mons[1]);
++        // Disguised as another: that one's name, as the game's bar says.
++        put(Man + 0x8000 + 4, mons[2], 4); CHECK(G::ReadBars(read, s, seen) && seen.bar[1].mon == mons[1]); put(Man + 0x8000 + 0x1B, 0x40, 1); CHECK(G::ReadBars(read, s, seen) && seen.bar[1].mon == mons[2]); put(Man + 0x8000 + 0x1B, 0, 1);
++        put(Setup, 0, 1); CHECK(G::ReadBars(read, s, seen) && seen.wild && seen.foeCount == 0); put(Setup, 1, 1);
++        for (u8 mode = 2; mode < 5; mode++) { s.mode = mode; CHECK(!G::ReadBars(read, s, seen) && !seen.known); }      // these stay the game's
++        s.mode = 1; CHECK(!G::ReadBars(read, s, seen)); s.mode = 0;
++        put(Scr + B::Gauge, 5, 4); CHECK(!G::ReadBars(read, s, seen) && seen.layout == 0); put(Scr + B::Gauge, Base + B::VtGauge, 4);
++        put(Bar, 7, 4); CHECK(!G::ReadBars(read, s, seen) && !seen.Any()); put(Bar, Base + B::VtBarOwn, 4);
++        {   // Whatever is there: never a bar past its end.
++            const std::map<u32, u8> good = m; std::mt19937 r(11);
++            for (int k = 0; k < 20000; k++) { auto it = m.lower_bound(r() % 2 ? Scr + r() % 0xA00 : Bar + r() % 0x20000); if (it != m.end()) it->second = (u8)r(); if (G::ReadBars(read, s, seen)) for (const G::BarSeen &b : seen.bar) CHECK(!b.shown || (b.hp <= b.max && b.max > 0 && b.level >= 1 && b.level <= 100 && b.exp <= 1000)); if (k % 20 == 19) m = good; }
++            m = good;
++        }
++        const Settings had = GetSettings();
++        for (int style = 1; style < 4; style++)
++        {
++            Settings st = had; st.uiStyle = (UiStyle)style; st.partyBar = PartyBarMode::Menu; SetSettings(st); Host::App(true, true);
++            const Hud::Look look = style == (int)UiStyle::Honeycomb ? Hud::Look::E : Hud::Look::D;
++            G::Bars bars; bars.Setup(read, &h.text); u64 t = 50000; s.mode = 0;
++            const auto draw = [&](int i) { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, bars.Area(i), 0); UI::Canvas cv(sf); cv.SetRecord(slot); bars.Draw(i, cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++            const auto has = [&](const std::vector<u8> &l, const std::string &what) { for (size_t i = 0; i + 4 <= l.size() && l[i + 1] != 0; i += l[i + 1] * 4u) if (l[i] == UI::Record::OpText2 && std::string((const char *)&l[i + 24], l[i + 3]) == what) return true; return false; };
++            CHECK(G::ReadBars(read, s, seen)); bars.Step(seen, t, false, false, false); CHECK(bars.Shown(0) && bars.Shown(1) && !bars.Shown(2) && !bars.Shown(3) && bars.Moving(0, t)); t += 3000; CHECK(!bars.Moving(0, t) && !bars.Moving(1, t));
++            CHECK(bars.Plate(0).name == "Marshy" && bars.Plate(0).hp == 77 && bars.Plate(0).exp == 620 && bars.Plate(1).hp == 60 && bars.Plate(1).exp < 0);
++            std::vector<u8> mine = draw(0), other = draw(1); CHECK(has(mine, "Marshy") && has(mine, "30") && !has(other, "Marshy") && has(other, "50")); const size_t plain = other.size();
++            bars.Step(seen, t, true, false, false); DumpBars(style, "single", { draw(0), draw(1) }); CHECK(draw(1).size() > plain);      // the Poke Balls, while choosing
++            const u32 before = bars.Version(0); bars.Step(seen, t, true, false, false); CHECK(bars.Version(0) == before); seen.bar[0].hp--; bars.Step(seen, t, true, false, false); CHECK(bars.Version(0) != before);
++            bars.Step(seen, t, false, true, false); CHECK(bars.Shown(0) && !bars.Shown(1));
++            // Room: small layers, on the screen; ours ends above the text box and before the buttons.
++            const auto room = [&] {
++                for (int i = 0; i < 4; i++) { if (!bars.Shown(i)) continue; const UI::Rect r = bars.Area(i); CHECK(r.x >= 0 && r.y >= 0 && r.Right() <= 400 && r.Bottom() <= 240 && (r.w < 360 || r.h < 200));
++                    if ((i & 1) == 0) CHECK(r.y + (UI::Rect{ 0, 0, 0, r.h }).h - 1 <= 240 - (int)(G::Bars::Lift * 240.f / 1080.f) + 1); }
++            };
++            bars.Step(seen, t, true, false, false); room();
++            std::printf("gen6 bars: look %d ours %d-%d, to %d; text box from %d, buttons from %d\n", style, (int)bars.Area(0).y, (int)bars.Area(0).Bottom(), (int)bars.Area(0).Right(), (int)G::Talk::SmallArea().y, (int)Hud::CommandBox(look).x);
++            // Gone for an attack, back after: no second entrance.
++            G::BarsSeen gone = seen; gone.bar[0].shown = gone.bar[1].shown = false; bars.Step(gone, t, false, false, false); CHECK(!bars.Any()); t += 100; bars.Step(seen, t, false, false, false); CHECK(bars.Any() && bars.Moving(0, t)); t += 250; CHECK(!bars.Moving(0, t));
++            // Two against two.
++            s.mode = 1; for (int i = 0; i < 4; i++) bar(i, false, i & 1 ? 8 + i / 2 * 2 : i / 2, 0, 30 + i); CHECK(G::ReadBars(read, s, seen) && seen.two && seen.bar[3].shown && seen.bar[2].shown);
++            bars.Step(seen, t, true, false, false); t += 3000; room(); CHECK(bars.Shown(3)); DumpBars(style, "double", { draw(0), draw(1), draw(2), draw(3) }); bars.Step(seen, t, false, false, true); CHECK(bars.Shown(1) && !bars.Shown(3));
++            bars.Step(G::BarsSeen(), t, false, false, false); CHECK(!bars.Any()); bar(0, true, 0, 0, 77); bar(1, false, 8, 0, 60);
++        }
++        SetSettings(had); Host::App(true, true);
++    }
 diff --git a/plugin/tests/gen6_fixture.py b/plugin/tests/gen6_fixture.py
 new file mode 100644
 index 0000000..0adab83
@@ -81538,10 +82073,10 @@ index 0000000..9731a8b
 +}
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..5b3f4a9
+index 0000000..c157294
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,971 @@
+@@ -0,0 +1,975 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -81556,6 +82091,7 @@ index 0000000..5b3f4a9
 +#include "Lang.hpp"
 +#include "Gen6Finger.hpp"
 +#include "Gen6Battle.hpp"
++#include "Gen6Bars.hpp"
 +#include "Gen6Dock.hpp"
 +#include "Gen6Talk.hpp"
 +#include "Gen6Menu.hpp"
@@ -81668,6 +82204,7 @@ index 0000000..5b3f4a9
 +
 +#ifndef DUMP_TALK
 +static void DumpTalk(int, int, const std::vector<u8> &) {}
++static void DumpBars(int, const char *, const std::vector<std::vector<u8>> &) {}
 +#endif
 +int main(int argc, char **argv)
 +{
@@ -81866,6 +82403,8 @@ index 0000000..5b3f4a9
 +        }
 +        SetSettings(had);
 +    }
++
++#include "gen6_bars_cases.inc"
 +
 +    {   // The field panel: the gem, live HP, and where each sign leads; only its own places take a finger.
 +        const Settings had = GetSettings();
@@ -82849,7 +83388,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..2f48bbd
+index 0000000..2ff27a5
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -82873,8 +83412,8 @@ index 0000000..2f48bbd
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.8.1", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.6.1", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.9.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.7.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

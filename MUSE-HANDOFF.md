@@ -3,27 +3,26 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.6.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, the fix for the double text boxes too, and adds:
+**This is 0.7.0, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
 
-- **The red arrow of the old text box is gone**, the one that was left beside people's heads.
-- **Battle text in HD**: everything the battle says, at the battle's own speed. While the buttons are up, "What will ... do?" stands small at their left.
-- **The level-up card in HD**: who grew, the old numbers with what they gain, then the new ones.
-- Both follow Options, Display, **Text Boxes**: HD, or Game for the game's own.
+- **HP bars in HD**, with names, levels, HP, your EXP bar, status (PAR, BRN and so on) and stat changes, in Ultra Sun's look.
+- **Poke Balls of both parties in HD**, while FIGHT, BAG, POKEMON and RUN are up. In the wild only yours.
+- Single and double battles. Triple, rotation and horde battles keep the game's own bars for now.
 
-**Bart:** push this kit to a new branch called `test-0.6.1`, not to main. It takes the place of the battle text build before it.
+**Bart:** push this kit to a new branch called `test-0.7.0`, not to main.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. Talk to somebody: one box, and no red arrow anywhere.
-2. A wild battle: every message once, in HD, none of the old ones behind it.
-3. Win until somebody levels up: the card with the gains, A, the new numbers, A.
-4. A trainer battle: what they say before and after it, and "Will you switch?".
+1. A wild battle: one bar each, none of the old ones behind it. HP goes down smoothly when somebody is hit.
+2. Win: your EXP bar fills, and the level on it changes if somebody levels up.
+3. Switch Pokemon: the new one's name, level and HP are right.
+4. A trainer battle: both rows of Poke Balls, right count.
 5. After it you can walk, and the gem is back.
 
-If something is missing, stuck or there twice: L + R brings the game's own battle screen for that battle. Then send a screenshot and `stars-x.log`.
+If something is missing, wrong or there twice: L + R brings the game's own battle screen for that battle. Then send a screenshot and `stars-x.log`.
 
-Still the game's own: the HP and EXP bars, and the PC in the Pokemon Center. They come next.
+Still the game's own: the Poke Balls that roll in when a trainer battle starts, and the PC in the Pokemon Center, which comes next.
 
 ## Muse: build it
 
