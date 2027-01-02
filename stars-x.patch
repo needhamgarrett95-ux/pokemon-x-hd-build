@@ -2179,7 +2179,7 @@ index 2fd9395..9a1a8bc 100644
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
 +                  PartyMenu.cpp PartyStyled.cpp PerfGate.cpp PlateKit.cpp PokeIcons.cpp PokedexList.cpp Raster.cpp \
 +                  Record.cpp RomfsText.cpp Scene.cpp ScreenBuffer.cpp Settings.cpp SettingsFile.cpp SettingsMenu.cpp SettingsMenuView.cpp Slices.cpp \
-+                  StyleD.cpp SummaryStyled.cpp TalkStyled.cpp ChoiceStyled.cpp LevelUpStyled.cpp TaskStack.cpp Text.cpp Theme.cpp XMenuGrid.cpp XMenuStyled.cpp
++                  StyleD.cpp SummaryStyled.cpp TalkStyled.cpp ChoiceStyled.cpp LevelUpStyled.cpp TitleStyled.cpp TaskStack.cpp Text.cpp Theme.cpp XMenuGrid.cpp XMenuStyled.cpp
 +CPPFILES        := $(SAPPHIRE_FILES)
 +else
 +# The Alpha Sapphire build's own files.
