@@ -3,27 +3,25 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.7.1, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
+**This is 0.7.2, a test build. Branch only: no release, nothing posted.** It holds everything of the build before it, and adds:
 
-- **Fixed: the HP bars no longer pop up early, vanish and come back** at the start of a battle.
-- **Fixed: HP goes down (and up) smoothly**, yours and theirs. The EXP bar too.
-- **The Poke Balls that roll in when a Trainer battle starts are in HD.**
-- **HD bars in triple, rotation and horde battles.**
+- **Ability pop-ups in HD** ("Pikachu's Static"), yours and theirs.
+- **Two people talking at once**: both boxes are HD now, the newer one at the bottom. Before, the second one stayed the game's own.
+- **Left-over arrows of the old text boxes** (black in X, red in Alpha Sapphire) are hidden as long as an HD box is up.
 
-**Bart:** push this kit to a new branch called `test-0.7.1`, not to main.
+**Bart:** push this kit to a new branch called `test-0.7.2`, not to main. It takes the place of the build before it.
 
 All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test, save copied first:**
-1. A wild battle: the bars come in once and stay until somebody attacks.
-2. Hit and get hit: both HP bars glide down.
-3. Win: your EXP bar glides too.
-4. A Trainer battle: the Poke Balls roll in at the start in HD, none of the old ones.
-5. Triple, rotation and horde battles: whenever you come to one.
+1. Talk to a few people, and read a sign: no old arrow anywhere.
+2. Somewhere a friend walks with you: fight a Trainer, then see that nobody's old box shows.
+3. A battle with an ability that shows (Pikachu's Static, Intimidate): one HD plate, no old one.
+4. HP still glides, and the bars come in once.
 
-If something is missing, wrong or there twice: L + R brings the game's own battle screen for that battle. Then send a screenshot and `stars-x.log`.
+If something old still shows: a screenshot of it, please, and `stars-x.log`. L + R brings the game's own battle screen for that battle.
 
-Next: the PC in the Pokemon Center.
+Still the game's own in battles: choosing a target, a move to forget, which move for an Ether, the moves in triple and rotation battles. They come next.
 
 ## Muse: build it
 
