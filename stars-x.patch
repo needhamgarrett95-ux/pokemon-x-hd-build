@@ -1182,6 +1182,75 @@ index 0000000..243f7d0
 +    };
 +}
 +}
+diff --git a/plugin/Includes/Gen6Map.hpp b/plugin/Includes/Gen6Map.hpp
+new file mode 100644
+index 0000000..1d507aa
+--- /dev/null
++++ b/plugin/Includes/Gen6Map.hpp
+@@ -0,0 +1,63 @@
++#pragma once
++
++// The region's map (DllTownmap.cro: the X menu's Map, and Fly) in HD. The map itself is the game's own, live: the app shows the
++// bottom screen at the picture's right (host panel value 4), and our page stands round it, with what the game writes on
++// its top screen: the place, what is there, the line about it. Cursor, taps, zoom and Fly stay the game's.
++// Docs: ALPHA-SAPPHIRE.md, "The map". Pure, as Gen6Talk.hpp.
++
++#include <string>
++#include <vector>
++
++#include "Gen6.hpp"
++#include "UI/Raster.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    namespace MapAt
++    {
++        // In the module: the class tables of the proc, its MainSystem and the GraphicWork. proc -> main (+4 what it was asked for:
++        // a byte, 1 to choose where to Fly) -> pictures (the 2D parts at Util; layout 0 is the top screen).
++#if SD_GEN6 == 1
++        static const u32 VtProc = 0xF488, VtMain = 0xF168, VtPictures = 0xF1A4, Main = 0x24, Asked = 0x04, Pictures = 0x18, Util = 0x5C;
++        // What the map shows: 0 and 1 places; 2 to 5 lists of its own (Pokemon, Trainers, Secret Bases, Berries).
++        static const u32 Lists = 0xCC, FirstList = 2, LastList = 5;
++        // Panes: the name and the group it is in, the lines about it and theirs, the message and its.
++        static const u32 Name = 0x91, NameOn = 0x90, Rows[6] = { 0x96, 0x98, 0x9A, 0x9C, 0x9E, 0xA0 }, RowsOn = 0x95, Says = 0xA2, SaysOn = 0xA4, All = 0xA5;
++#else
++        static const u32 VtProc = 0x4394, VtMain = 0x42EC, VtPictures = 0x4310, Main = 0x24, Asked = 0x04, Pictures = 0x14, Util = 0x5C;
++        static const u32 Name = 0x129, NameOn = 0x129, Rows[6] = { 0x125, 0x12B, 0x12D, 0x12F, 0x131, 0x133 }, RowsOn = 0, Says = 0x123, SaysOn = 0x123, All = 0x134;
++#endif
++    }
++
++    struct MapSeen
++    {
++        bool up = false;            // it is the map, and its words could be read
++        bool fly = false;           // to choose where to
++        bool list = false;          // one of its lists stands there: not ours
++        const char *why = "";       // not up: what couldn't be read, for the log
++        std::string name, says;     // empty: the cursor is on nothing
++        std::vector<std::string> rows;
++        bool operator==(const MapSeen &o) const { return up == o.up && fly == o.fly && list == o.list && name == o.name && says == o.says && rows == o.rows; }
++    };
++    // `scene`: the running GameProc.
++    bool ReadMap(const MemRead &read, u32 scene, MapSeen &out);
++
++    class MapPage
++    {
++    public:
++        // The game's map on the 1080p picture, as the app places it: 44 px from the picture's right edge at every width.
++        static constexpr float Hole[4] = { 868.f, 44.f, 1008.f, 756.f };
++        void Step(const MapSeen &seen, bool on);
++        bool Shown(void) const { return m_on; }
++        u32 Version(void) const { return m_version; }
++        static UI::Rect Area(void);
++        void Draw(UI::Canvas &canvas) const;
++    private:
++        MapSeen m_seen;
++        bool m_on = false;
++        u32 m_version = 0;
++    };
++}
++}
 diff --git a/plugin/Includes/Gen6Menu.hpp b/plugin/Includes/Gen6Menu.hpp
 new file mode 100644
 index 0000000..0756dec
@@ -1883,6 +1952,19 @@ index 0000000..7852662
 +    };
 +}
 +}
+diff --git a/plugin/Includes/Panel.hpp b/plugin/Includes/Panel.hpp
+index 2bc71a4..72e064e 100644
+--- a/plugin/Includes/Panel.hpp
++++ b/plugin/Includes/Panel.hpp
+@@ -30,6 +30,8 @@ namespace OneScreen
+     // telling the host now instead of later in the frame. For a drawing that has to come and go with it. `centred`: a
+     // large page is the centred one.
+     u8   PanelHostDecide(bool centred);
++    // What it was last told.
++    u8   PanelHostShown(void);
+     void PanelHostSend(void);
+     // Before it, on the top screen: the flying map's frame goes in the same frame as the game's picture turns black.
+     void PanelNoteTop(const CTRPluginFramework::Screen &screen);
 diff --git a/plugin/Includes/Screens/BattleHud.hpp b/plugin/Includes/Screens/BattleHud.hpp
 index 64e4b6a..7934dac 100644
 --- a/plugin/Includes/Screens/BattleHud.hpp
@@ -2262,7 +2344,7 @@ index 29d5f8f..c777158 100644
  { "m_needle_00", 140, 140, 39, 9, 62, 104 },
  { "m_needle_01", 140, 140, 31, 11, 61, 108 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..ec0885b 100644
+index 2fd9395..dd726b7 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2276,11 +2358,11 @@ index 2fd9395..ec0885b 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.13.3
++SAPPHIRE_VERSION ?= 0.14.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.11.3
++SAPPHIRE_VERSION ?= 0.12.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -2310,7 +2392,7 @@ index 2fd9395..ec0885b 100644
 +ifneq ($(SD_GEN6),0)
 +SAPPHIRE_FILES := ActionQueue.cpp BagList.cpp BagStyled.cpp BattleHud.cpp BattlePanelStyled.cpp MoveLearnStyled.cpp BoxData.cpp BoxesGrid.cpp BoxesStyled.cpp \
 +                  Buttons.cpp Cursor.cpp Demo.cpp Design.cpp Device.cpp DexStyled.cpp Font.cpp Game.cpp \
-+                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Hall.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Menu.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Speed.cpp Gen6Start.cpp Gen6Stubs.cpp Gen6Talk.cpp \
++                  GameAssets.cpp Gen6Bars.cpp Gen6Battle.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Hall.cpp Gen6Icons.cpp Gen6Lang.cpp Gen6Main.cpp Gen6Map.cpp Gen6Menu.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Speed.cpp Gen6Start.cpp Gen6Stubs.cpp Gen6Talk.cpp \
 +                  Glyphs.cpp GpuQuad.cpp Icons.cpp InputCapture.cpp Layer.cpp LayerGpu.cpp Panel.cpp PartyData.cpp \
 +                  PartyMenu.cpp PartyStyled.cpp PerfGate.cpp PlateKit.cpp PokeIcons.cpp PokedexList.cpp Raster.cpp \
 +                  Record.cpp RomfsText.cpp Scene.cpp ScreenBuffer.cpp Settings.cpp SettingsFile.cpp SettingsMenu.cpp SettingsMenuView.cpp Slices.cpp \
@@ -5730,10 +5812,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..dbdf139
+index 0000000..d1393bf
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,1865 @@
+@@ -0,0 +1,1896 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -5768,6 +5850,7 @@ index 0000000..dbdf139
 +#include "Gen6Flow.hpp"
 +#include "Gen6Dock.hpp"
 +#include "Gen6Hall.hpp"
++#include "Gen6Map.hpp"
 +#include "Gen6Pc.hpp"
 +#include "Gen6Talk.hpp"
 +#include "Gen6Menu.hpp"
@@ -6284,6 +6367,7 @@ index 0000000..dbdf139
 +    static G::Talk s_talk;                  // the field's text box and choices; on layers of their own
 +    static G::Talk s_behind;                // a second one's, above the first
 +    static G::HallCard s_hall;              // the PC's Hall of Fame
++    static G::MapPage s_map;                // round the game's map of the region
 +    static G::Start s_start;                // the menu after the title
 +    static G::SaveCard s_save;              // the save screen's card; its words go by s_talk
 +    static G::Bars s_bars;                  // a battle's HP bars, each on a layer of its own
@@ -6354,11 +6438,11 @@ index 0000000..dbdf139
 +    // Two layers the app alone draws (no pixels of ours): together they would be as large as a menu to it, see G::Dock::Area.
 +    static void TalkOnScreen(const Screen &screen)
 +    {
-+        static UI::Layer s_box, s_list, s_card, s_upper, s_saved, s_first, s_fame;
-+        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0, s_savedVersion = 0, s_firstVersion = 0, s_fameVersion = 0;
-+        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false, s_savedOn = false, s_firstOn = false, s_fameOn = false;
++        static UI::Layer s_box, s_list, s_card, s_upper, s_saved, s_first, s_fame, s_round;
++        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0, s_savedVersion = 0, s_firstVersion = 0, s_fameVersion = 0, s_roundVersion = 0;
++        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false, s_savedOn = false, s_firstOn = false, s_fameOn = false, s_roundOn = false;
 +        const bool on = s_talkDraws.load(std::memory_order_relaxed) && UI::Record::HostActive();
-+        if (!on && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn && !s_savedOn && !s_firstOn && !s_fameOn) return;
++        if (!on && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn && !s_savedOn && !s_firstOn && !s_fameOn && !s_roundOn) return;
 +        if (s_lock.TryLock() != 0)
 +        {
 +            const UI::Surface fb = SurfaceFromScreen(screen);
@@ -6369,6 +6453,7 @@ index 0000000..dbdf139
 +            if (s_savedOn) s_saved.Present(fb);
 +            if (s_firstOn) s_first.Present(fb);
 +            if (s_fameOn) s_fame.Present(fb);
++            if (s_roundOn) s_round.Present(fb);
 +            return;
 +        }
 +        UiInitFont();
@@ -6376,13 +6461,13 @@ index 0000000..dbdf139
 +        const u64 now = osGetTime();
 +        const auto show = [&](UI::Layer &layer, bool &was, u32 &drawn, bool up, const UI::Rect &area, bool moving, int what) {
 +            if (!up) { if (was) layer.Hide(); was = false; return; }
-+            const u32 version = what == 6 ? s_hall.Version() : what == 5 ? s_start.Version() : what == 4 ? s_save.Version() : what == 3 ? s_behind.Version() : s_talk.Version();
++            const u32 version = what == 7 ? s_map.Version() : what == 6 ? s_hall.Version() : what == 5 ? s_start.Version() : what == 4 ? s_save.Version() : what == 3 ? s_behind.Version() : s_talk.Version();
 +            bool redraw = !was || drawn != version || moving;
 +            if (!was || !layer.Matches(fb) || layer.Area().x != area.x || layer.Area().w != area.w) { layer.Setup(fb, area, 0, nullptr, 0); redraw = true; }
 +            if (redraw)
 +            {
 +                UI::Canvas canvas = layer.Begin();
-+                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 4) s_save.Draw(canvas, now); else if (what == 5) s_start.Draw(canvas, now); else if (what == 6) s_hall.Draw(canvas, now); else if (what == 2) s_talk.DrawLevel(canvas, now);
++                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 4) s_save.Draw(canvas, now); else if (what == 5) s_start.Draw(canvas, now); else if (what == 6) s_hall.Draw(canvas, now); else if (what == 7) s_map.Draw(canvas); else if (what == 2) s_talk.DrawLevel(canvas, now);
 +                else if (what == 3) { UI::Record::Lift(canvas.RecordSlot(), -(float)G::Talk::Above); s_behind.DrawTalk(canvas, now); } else s_talk.DrawTalk(canvas, now);
 +                drawn = version;
 +            }
@@ -6399,6 +6484,8 @@ index 0000000..dbdf139
 +        show(s_saved, s_savedOn, s_savedVersion, on && s_save.Shown(), s_save.Area(), s_save.Moving(now), 4);
 +        show(s_first, s_firstOn, s_firstVersion, on && s_start.Shown(), s_start.Area(), s_start.Moving(now), 5);
 +        show(s_fame, s_fameOn, s_fameVersion, on && s_hall.Shown(), G::HallCard::Area(), s_hall.Moving(now), 6);
++        // With the map, not before: while the game fades, the app shows neither.
++        show(s_round, s_roundOn, s_roundVersion, on && s_map.Shown() && PanelHostShown() == 4, G::MapPage::Area(), false, 7);
 +        s_lock.Unlock();
 +    }
 +
@@ -7013,6 +7100,30 @@ index 0000000..dbdf139
 +        s_hallOn = s_hallSeen.up && s_missed < 90;
 +        return s_missed < 90;
 +    }
++    // The map of the region: in its window the game's own, round it our page with the words of its top screen. True: ours stands.
++    static G::MapSeen s_mapSeen;
++    static bool s_mapOn = false;
++    static void MapFrame(const G::Flow::In &in)
++    {
++        static u32 s_missed = 0;
++        static G::MapSeen s_read;
++        static bool s_said = false;
++        bool on = false;
++        if (in.scene != "DllTownmap" || !in.hd || !s_textBoxes || !UI::Record::HostDrawsSlices() || !UI::Record::HostPlacesFlyingMap()) { s_missed = 0; s_mapSeen = G::MapSeen(); }
++        else
++        {
++            if (G::ReadMap(G::GameMemory, s_sceneAt, s_read))
++            {
++                s_mapSeen = s_read;
++                s_missed = 0;
++                if (!s_said) { s_said = true; Log("map: HD"); }
++            }
++            else if (++s_missed == 120) Log(std::string("map: the game's own, couldn't read ") + s_read.why);
++            on = s_mapSeen.up && !s_mapSeen.list && s_missed < 30;
++        }
++        s_mapOn = on;
++        PanelSetFlyingMap(on);
++    }
 +    static void StartFrame(const G::Flow::In &in, bool window, u64 now)
 +    {
 +        static G::StartSeen s_seen;
@@ -7151,6 +7262,7 @@ index 0000000..dbdf139
 +            Lock lock(s_lock);
 +            s_save.Step(s_saveSeen, save && !s_asking, now);
 +            s_hall.Step(s_hallSeen, s_hallOn && out.window == G::Window::Off, now);
++            s_map.Step(s_mapSeen, s_mapOn && out.window == G::Window::Centred);
 +            if (s_asking) s_talk.Step(s_ask.talk, s_ask.list, now);
 +            else if (save) s_talk.Step(s_saveSeen.talk, s_saveSeen.list, now);
 +            else if (pc) s_talk.Step(s_pc.talk, s_pc.list, now);
@@ -7159,7 +7271,7 @@ index 0000000..dbdf139
 +            if (can && !pc && !save && s_second.up && s_second.window != s_box.window) s_behind.Step(s_second, G::ListSeen(), now);
 +            else s_behind.Gone();
 +        }
-+        s_talkDraws.store(can || fight || save || s_starting || s_hallOn, std::memory_order_relaxed);
++        s_talkDraws.store(can || fight || save || s_starting || s_hallOn || s_mapOn, std::memory_order_relaxed);
 +        if (s_talk.Any() && !s_said) { s_said = true; Log("text box: HD"); }
 +        // The finger: on the field always, in a battle where it waits for A.
 +        const bool up = can || save ? s_talk.Shown() || s_talk.Choosing() : fight && !s_battleOn && s_talk.Waiting();
@@ -7270,6 +7382,7 @@ index 0000000..dbdf139
 +        else if (s_aside) windows.push_back({ "DllBattle", G::Window::Corner });
 +        PcFrame(in);
 +        in.hdSave = SaveFrame(in);
++        MapFrame(in);
 +        if (HallFrame(in)) windows.push_back({ "DllDendouPC", G::Window::Off });
 +        // The bottom screen has nothing the HD list doesn't; a moment's grace while the PC comes up.
 +        if (in.scene == "DllPCMenu" && in.hd && s_textBoxes && s_talkHooked && s_pcMissed < 90 && UI::Record::HostDrawsSlices()) windows.push_back({ "DllPCMenu", G::Window::Off });
@@ -7598,6 +7711,170 @@ index 0000000..dbdf139
 +        delete menu;
 +        return 0;
 +    }
++}
+diff --git a/plugin/Sources/Gen6Map.cpp b/plugin/Sources/Gen6Map.cpp
+new file mode 100644
+index 0000000..4f3ca99
+--- /dev/null
++++ b/plugin/Sources/Gen6Map.cpp
+@@ -0,0 +1,158 @@
++// The region's map in HD (Gen6Map.hpp).
++
++#include "Gen6Map.hpp"
++
++#include <algorithm>
++
++#include "Gen6Pc.hpp"
++#include "Lang.hpp"
++#include "Settings.hpp"
++#include "UI/Design.hpp"
++#include "UI/PlateKit.hpp"
++#include "UI/Region.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++    static bool Word(const MemRead &read, u32 at, u32 &out) { return read(at, &out, 4); }
++    static bool Follow(const MemRead &read, u32 at, u32 &out) { return Word(read, at, out) && out != 0 && (out & 3) == 0; }
++
++    bool ReadMap(const MemRead &read, u32 scene, MapSeen &out)
++    {
++        namespace M = MapAt;
++        out = MapSeen();
++        PaneList panes;
++        u32 table = 0, main = 0, asked = 0, pictures = 0, util = 0;
++        u8 fly = 0;
++        out.why = "its screen";
++        if (scene == 0 || !Word(read, scene, table) || ((table - M::VtProc) & 0xFFF) != 0) return false;
++        const u32 base = table - M::VtProc;
++        if (!Follow(read, scene + M::Main, main) || !Word(read, main, table) || table != base + M::VtMain || !Word(read, main + M::Asked, asked) || (asked != 0 && !read(asked, &fly, 1))) return false;
++        out.why = "its pictures";
++        if (!Follow(read, main + M::Pictures, pictures) || !Word(read, pictures, table) || table != base + M::VtPictures || !Follow(read, pictures + M::Util, util)) return false;
++#if SD_GEN6 == 1
++        u8 shows = 0;
++        if (!read(pictures + M::Lists, &shows, 1) || shows > M::LastList) return false;
++        out.list = shows >= M::FirstList;
++#endif
++        out.why = "its panes";
++        if (!FindPanes(read, util, 0, M::All, panes)) return false;
++        bool good = true;
++        const auto shown = [&](u32 number) {
++            u32 pane = 0;
++            u8 flags = 0;
++            if (number == 0) return true;
++            if (!panes.At(read, number, pane) || !read(pane + PcAt::PaneFlags, &flags, 1)) good = false;
++            return (flags & 1) != 0;
++        };
++        // All rows of a text in one line: our plates have room for other breaks than the game's.
++        const auto words = [&](u32 number) {
++            u32 pane = 0;
++            u16 rows[3][160] = {};
++            if (!shown(number)) return std::string();
++            if (!panes.At(read, number, pane) || !ReadPane(read, pane, rows[0], 3, 160)) good = false;
++            std::string all;
++            for (const u16 *row : { rows[0], rows[1], rows[2] })
++            {
++                const std::string one = PlainWords(row);
++                if (!one.empty()) all += (all.empty() ? "" : " ") + one;
++            }
++            return all;
++        };
++        out.fly = fly == 1;
++        if (shown(M::NameOn)) out.name = words(M::Name);
++        if (shown(M::RowsOn)) for (const u32 number : M::Rows) { const std::string row = words(number); if (!row.empty()) out.rows.push_back(row); }
++        if (shown(M::SaysOn)) out.says = words(M::Says);
++        if (!good) { out = MapSeen(); out.why = "its words"; return false; }
++        out.up = true;
++        out.why = "";
++        return true;
++    }
++
++    // --- The page ---
++
++    namespace P = UI::Plate;
++    namespace DZ = UI::Design;
++    using P::Font;
++    using P::Pen;
++
++    constexpr float MapPage::Hole[4];
++
++    void MapPage::Step(const MapSeen &seen, bool on)
++    {
++        if (on != m_on || (on && !(seen == m_seen))) m_version++;
++        m_on = on;
++        if (on) m_seen = seen;
++    }
++
++    // Nothing is clipped at a layer's sides, and one as wide as the picture would darken the game and the map with it.
++    UI::Rect MapPage::Area(void) { return { 24, 0, 352, 240 }; }
++
++    static UI::Color Line(void) { return UI::Region::On() ? ByGame(UI::Rgb(255, 255, 255, 0x50), UI::Rgb(0xFF, 0x3B, 0x4E, 0xE0), UI::Rgb(0xF0, 0xC6, 0x5E, 0xE0)) : UI::Rgb(0xFF, 0xFF, 0xFF, 0x50); }
++    static const UI::Color Ink = UI::Rgb(0x0B, 0x15, 0x30), White = UI::Rgb(255, 255, 255);
++
++    static void Plate(const Pen &pen, float x, float y, float w, float h)
++    {
++        pen.Fill(x - 5.f, y - 5.f, w + 10.f, h + 10.f, 26.f, UI::Rgb(0x0B, 0x15, 0x30, 0xE6));
++        pen.Shaded(x, y, w, h, 21.f, UI::Region::Tone(UI::Rgb(0x14, 0x66, 0xC2)), UI::Region::Tone(UI::Rgb(0x12, 0x3E, 0x8E)));
++        pen.Ring(x + 7.f, y + 7.f, w - 14.f, h - 14.f, 15.f, 2.5f, Line());
++    }
++
++    void MapPage::Draw(UI::Canvas &canvas) const
++    {
++        const UI::Region::Scope look(GetSettings().uiStyle == UiStyle::Region);
++        DZ::Begin(canvas);
++        const Pen pen = P::PagePen(canvas);
++        // The ground: all of the picture but the map. Its four parts lap over each other: no seams.
++        const float l = DZ::PictureLeft() - 4.f, r = DZ::PictureRight() + 4.f, shift = -DZ::PictureLeft(), hx = Hole[0] + shift, hy = Hole[1], hw = Hole[2], hh = Hole[3];
++        const UI::Color ground = UI::Region::Tone(UI::Rgb(0x0C, 0x2A, 0x66)), deep = UI::Region::Tone(UI::Rgb(0x08, 0x1C, 0x4A));
++        pen.Fill(l, 0.f, hx - l, 1080.f, 0.f, ground);
++        pen.Fill(hx + hw, 0.f, r - hx - hw, 1080.f, 0.f, ground);
++        pen.Fill(hx - 3.f, 0.f, hw + 6.f, hy, 0.f, ground);
++        pen.Fill(hx - 3.f, hy + hh, hw + 6.f, 1080.f - hy - hh, 0.f, ground);
++        // Slanted bands at the left, as the menus' pages have them.
++        for (int i = 0; i < 3; i++)
++        {
++            const float x = l + 40.f + 250.f * i;
++            const float band[8] = { x + 190.f, 0.f, x + 300.f, 0.f, x - 10.f, 1080.f, x - 120.f, 1080.f };
++            pen.Path(band, 4, UI::Color(deep));
++        }
++        // The map's frame, over its edge.
++        pen.Ring(hx - 14.f, hy - 14.f, hw + 28.f, hh + 28.f, 26.f, 18.f, Ink);
++        pen.Ring(hx - 9.f, hy - 9.f, hw + 18.f, hh + 18.f, 21.f, 8.f, UI::Region::Tone(UI::Rgb(0x14, 0x66, 0xC2)));
++        pen.Ring(hx - 3.f, hy - 3.f, hw + 6.f, hh + 6.f, 15.f, 3.f, Line());
++
++        const Pen left = pen.At(DZ::PictureLeft(), 0.f);
++        const float x = 44.f, w = hx - DZ::PictureLeft() - 44.f - x - 14.f, in = x + 34.f, room = w - 68.f;
++        const std::string fly = TR("gen6.map.fly", "Fly", "The map: choose the place to fly to, beside A. Max 10");
++        const std::string title = m_seen.fly ? TR("gen6.map.flyto", "Fly to ...", "The map's heading while choosing where to fly. Max 20") : TR("xmenu.name.map", "Map", "");
++        Plate(left, x, 44.f, w, 92.f);
++        left.Text(title, in, 92.f, P::Fit(Font{ 42.f, 1000, false, 3.f, 3.f, 0.f }, title, room, 22.f), White, Ink, DZ::Anchor::Mid);
++        // The place, and what is there.
++        const size_t n = std::min<size_t>(m_seen.rows.size(), 6);
++        const float rowH = 66.f, top = 168.f, h = 104.f + (n != 0 ? rowH * (float)n + 20.f : 0.f);
++        const bool any = !m_seen.name.empty() || n != 0;
++        if (any) Plate(left, x, top, w, h);
++        if (any) left.Text(m_seen.name, in, top + 52.f, P::Fit(Font{ 46.f, 1000, false, 3.2f, 3.5f, 0.f }, m_seen.name, room, 15.f), White, Ink, DZ::Anchor::Mid);
++        for (size_t i = 0; i < n; i++)
++        {
++            const float y = top + 100.f + rowH * (float)i;
++            left.Fill(in - 12.f, y, room + 24.f, rowH - 8.f, 12.f, UI::Rgb(0x0B, 0x15, 0x30, 0x66));
++            left.Text(m_seen.rows[i], in + 8.f, y + rowH / 2.f - 3.f, P::Fit(Font{ 31.f, 1000, false, 2.4f, 2.5f, 0.f }, m_seen.rows[i], room - 8.f, 16.f), White, Ink, DZ::Anchor::Mid);
++        }
++        // The line about it, along the foot.
++        const float foot = 842.f, footW = DZ::PictureRight() - DZ::PictureLeft() - 88.f;
++        if (!m_seen.says.empty()) Plate(left, x, foot, footW, 138.f);
++        Font say = { 36.f, 1000, false, 2.6f, 3.f, 0.f };
++        std::vector<std::string> lines = P::WrapLines(say, m_seen.says, footW - 68.f);
++        while (lines.size() > 2 && say.size > 20.f) { say.size -= 2.f; lines = P::WrapLines(say, m_seen.says, footW - 68.f); }
++        const size_t many = std::min<size_t>(lines.size(), 2);
++        for (size_t i = 0; i < many; i++) left.Text(lines[i], in, foot + 70.f + (many == 2 ? (i == 0 ? -25.f : 25.f) : 0.f), say, White, Ink, DZ::Anchor::Mid);
++        const std::string back = TR("prompt.back", "Back", "");
++        float chip = x + 8.f;
++        if (m_seen.fly) { left.Chip(chip, 1008.f, UI::Theme::Button::A, fly); chip += P::ChipWidth(fly) + 20.f; }
++        left.Chip(chip, 1008.f, UI::Theme::Button::B, back);
++    }
++}
 +}
 diff --git a/plugin/Sources/Gen6Menu.cpp b/plugin/Sources/Gen6Menu.cpp
 new file mode 100644
@@ -10459,7 +10736,7 @@ index 0000000..0223ec6
 +}
 +}
 diff --git a/plugin/Sources/Panel.cpp b/plugin/Sources/Panel.cpp
-index 29054bf..d34133f 100644
+index 29054bf..e200594 100644
 --- a/plugin/Sources/Panel.cpp
 +++ b/plugin/Sources/Panel.cpp
 @@ -1,3 +1,7 @@
@@ -10494,7 +10771,16 @@ index 29054bf..d34133f 100644
  #include "UI/Device.hpp"
  #include "UI/ColumnMapping.hpp"
  #include "UI/LayerGpu.hpp"
-@@ -939,6 +944,9 @@ namespace OneScreen
+@@ -834,6 +839,8 @@ namespace OneScreen
+         return s_hostPanel = shown;
+     }
+ 
++    u8 PanelHostShown(void) { return s_hostPanel; }
++
+     void PanelHostSend(void)
+     {
+         u32 cx = 0, cy = 0;
+@@ -939,6 +946,9 @@ namespace OneScreen
          bool drew = DrawPanel(screen);
          // Drawn after the panel so test menus sit on top, and before the
          // screenshot hook so shots include them.
@@ -10504,7 +10790,7 @@ index 29054bf..d34133f 100644
          drew |= UiDemoOnScreen(screen);
          drew |= BattleScreenOnScreen(screen);
          drew |= DialogueOnScreen(screen);
-@@ -961,8 +969,11 @@ namespace OneScreen
+@@ -961,8 +971,11 @@ namespace OneScreen
          drew |= OnlinePlazaOnScreen(screen);    // invite, wait, ending, error cards (level 1, above)
          drew |= OnlineFlowOnScreen(screen);     // the game's own prompts in a link flow (level 1)
          drew |= DesignTestOnScreen(screen);     // `design test on`: style D engine check
@@ -95210,10 +95496,10 @@ HcmV?d00001
 
 diff --git a/plugin/docs/ALPHA-SAPPHIRE.md b/plugin/docs/ALPHA-SAPPHIRE.md
 new file mode 100644
-index 0000000..af27dab
+index 0000000..d1773e0
 --- /dev/null
 +++ b/plugin/docs/ALPHA-SAPPHIRE.md
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,293 @@
 +# The Alpha Sapphire build
 +
 +`make SD_GEN6=1` builds `stars-sapphire.3gx`: Stars Deluxe's screens over **Pokemon Alpha Sapphire, cartridge version**
@@ -95314,6 +95600,20 @@ index 0000000..af27dab
 +
 +**Hall of Fame** (`Gen6Hall.hpp`, `DllDendouPC.cro`): proc (`0x4290`, both games) `+0x24` -> `+0x28` work -> pictures -> `+0x04` the 2D parts; the
 +words are on layout 1. Groups: `0x41` the entry, `0x40` one Pokemon's details, `0x42` the page.
++
++## The map
++
++`Gen6Map.hpp` (`DllTownmap.cro`: the X menu's Map, and Fly from the game's party screen). The map is the game's own, live: the app shows the bottom
++screen at the top right (panel value 4, as Ultra Sun's flying map), our page stands round it with the words of the game's top screen. Cursor, taps,
++zoom and Fly stay the game's. Proc `+0x24` -> main (`+4` what it was asked for, a byte: 1 Fly) -> pictures -> `+0x5C` the 2D parts, layout 0 the top screen.
++
++| | Alpha Sapphire | X |
++|---|---|---|
++| class tables: proc, main, pictures | `0xF488`, `0xF168`, `0xF1A4` | `0x4394`, `0x42EC`, `0x4310` |
++| main's pictures | `+0x18` | `+0x14` |
++| name, rows, message | `0x91`, `0x96` to `0xA0`, `0xA2` | `0x129`, `0x125`, `0x12B` to `0x133`, `0x123` |
++
++Alpha Sapphire's map has lists of its own (pictures `+0xCC`, 2 to 5: Pokemon, Trainers, Secret Bases, Berries): those keep the large window.
 +
 +## Saving
 +
@@ -95590,7 +95890,7 @@ index 0000000..c354f9e
 +Compatibility: Any
 +MemorySize: 10MiB
 diff --git a/plugin/tests/Makefile b/plugin/tests/Makefile
-index 0f080de..2e4a54c 100644
+index 0f080de..14a2be5 100644
 --- a/plugin/tests/Makefile
 +++ b/plugin/tests/Makefile
 @@ -1394,3 +1394,34 @@ $(OUT)/save_report.inc: cut.py ../Sources/QuickSave.cpp
@@ -95601,7 +95901,7 @@ index 0f080de..2e4a54c 100644
 +# Pokemon Alpha Sapphire's build (SD_GEN6, docs/ALPHA-SAPPHIRE.md): `make -C tests gen6`. Not part of the Ultra Sun run:
 +# the shared screens are compiled with its switch, into objects of their own.
 +G6_SRCS := $(filter-out icon_service_stub.cpp lang_stub.cpp,$(sort $(UI_SRCS) $(SSTY_SRCS) $(BSTY_SRCS) $(PCSTY_SRCS) $(DSTY_SRCS) $(XSTY_SRCS) \
-+  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Hall.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Start.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/MoveLearnStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp Screens/TitleStyled.cpp)))
++  $(addprefix ../Sources/,RomfsText.cpp PartyData.cpp Gen6Data.cpp Gen6Dock.cpp Gen6Hall.cpp Gen6Map.cpp Gen6Menu.cpp Gen6Battle.cpp Gen6Bars.cpp Gen6Lang.cpp Gen6Pc.cpp Gen6Save.cpp Gen6Start.cpp Gen6Talk.cpp SettingsMenu.cpp SettingsFile.cpp Screens/SettingsMenuView.cpp Screens/BattleHud.cpp Screens/BattlePanelStyled.cpp Screens/MoveLearnStyled.cpp Screens/TalkStyled.cpp Screens/ChoiceStyled.cpp Screens/LevelUpStyled.cpp Screens/TitleStyled.cpp)))
 +G6_OBJS := $(patsubst ../Sources/%.cpp,$(OUT)/gen6/%.o,$(G6_SRCS))
 +$(OUT)/gen6/%.o: ../Sources/%.cpp $(wildcard ../Includes/*.hpp ../Includes/Screens/*.hpp ../Includes/UI/*.hpp ../Includes/UI/Region*.inc)
 +	@mkdir -p $(dir $@)
@@ -96229,12 +96529,58 @@ index 0000000..9731a8b
 +    std::printf("gen6 flow: %d checks, %d failed\n", checks, failures);
 +    return failures != 0;
 +}
+diff --git a/plugin/tests/gen6_map_cases.inc b/plugin/tests/gen6_map_cases.inc
+new file mode 100644
+index 0000000..497fbc0
+--- /dev/null
++++ b/plugin/tests/gen6_map_cases.inc
+@@ -0,0 +1,40 @@
++    {   // The region's map (Gen6Map.hpp): its top screen's words, made up the way the module leaves them, and the page round the map.
++        namespace M = G::MapAt; namespace P = G::PcAt; std::map<u32, u8> m;
++        const auto put = [&](u32 a, u32 v, int n) { for (int i = 0; i < n; i++) m[a + i] = (u8)(v >> 8 * i); };
++        const G::MemRead read = [&](u32 a, void *d, u32 n) { if (m.find(a) == m.end()) return h.mem.Read(a, d, n); for (u32 i = 0; i < n; i++) { const auto f = m.find(a + i); ((u8 *)d)[i] = f == m.end() ? 0 : f->second; } return true; };
++        const u32 Base = 0xB00000, Proc = 0x900000, Main = 0x901000, Ask = 0x902000, Pi = 0x903000, Ut = 0x904000, La = 0x905000, Lay = 0x910000, Pane = 0x940000;
++        put(Proc, Base + M::VtProc, 4); put(Proc + M::Main, Main, 4); put(Main, Base + M::VtMain, 4); put(Main + M::Asked, Ask, 4); put(Ask, 0, 1); put(Main + M::Pictures, Pi, 4); put(Pi, Base + M::VtPictures, 4); put(Pi + M::Util, Ut, 4); put(Pi + 0xCC, 0, 1);
++        put(Ut + P::Layouts, La, 4); put(La, Lay, 4); put(Lay + 4, Lay + 0x100, 4); put(Lay + 0x100 + P::Panes, Lay + 0x400, 4); put(Lay + 0x100 + P::PaneInfo, Lay + 0x300, 4); put(Lay + 0x308, Lay + 0x320, 4); put(Lay + 0x320, M::All, 4);
++        const auto pane = [&](u32 k) { return Pane + 0x400 * k; };
++        const auto say = [&](u32 k, const std::string &w) { const u32 p = pane(k); for (size_t i = 0; i < w.size(); i++) put(p + 0x200 + 2 * i, (u8)w[i], 2); put(p + 0x200 + 2 * w.size(), 0, 2); put(p + P::PaneLong, (u32)w.size(), 2); };
++        const auto on = [&](u32 k, bool yes) { if (k != 0) put(pane(k) + P::PaneFlags, yes, 1); };
++        for (u32 k = 0; k < M::All; k++) { put(Lay + 0x400 + 4 * k, pane(k), 4); put(pane(k) + P::PaneFlags, 1, 1); put(pane(k) + P::PaneText, pane(k) + 0x200, 4); put(pane(k) + P::PaneLong, 0, 2); }
++        say(M::Name, "Lilycove City"); say(M::Says, "Where the land ends and the\nsea begins."); const char *const what[6] = { "Lilycove Department Store", "", "Contest Spectacular Hall", "Lilycove Museum", "Cove Lily Motel", "Harbor" }; for (int i = 0; i < 6; i++) say(M::Rows[i], what[i]);
++        G::MapSeen sm; CHECK(G::ReadMap(read, Proc, sm) && sm.up && !sm.fly && !sm.list && sm.name == "Lilycove City" && sm.says == "Where the land ends and the sea begins." && sm.rows.size() == 5 && sm.rows[1] == "Contest Spectacular Hall");
++        put(Ask, 1, 1); CHECK(G::ReadMap(read, Proc, sm) && sm.fly); const G::MapSeen full = sm;
++        on(M::NameOn, false); on(M::SaysOn, false); on(M::RowsOn, false); for (const u32 r : M::Rows) on(r, false); CHECK(G::ReadMap(read, Proc, sm) && sm.up && sm.name.empty() && sm.says.empty() && sm.rows.empty()); const G::MapSeen none = sm;
++        on(M::NameOn, true); on(M::SaysOn, true); on(M::RowsOn, true); for (const u32 r : M::Rows) on(r, true); CHECK(G::ReadMap(read, Proc, sm) && sm == full);
++#if SD_GEN6 == 1
++        for (u32 k = 0; k < 8; k++) { put(Pi + M::Lists, k, 1); CHECK(G::ReadMap(read, Proc, sm) == (k <= 5) && (k > 5 || sm.list == (k >= 2))); } put(Pi + M::Lists, 0, 1);
++#endif
++        CHECK(!G::ReadMap(read, 0, sm) && !G::ReadMap(read, Proc + 4, sm)); put(Pi, 5, 4); CHECK(!G::ReadMap(read, Proc, sm) && std::string(sm.why) == "its pictures"); put(Pi, Base + M::VtPictures, 4); put(Main, 5, 4); CHECK(!G::ReadMap(read, Proc, sm)); put(Main, Base + M::VtMain, 4);
++        put(Lay + 0x320, M::All - 1, 4); CHECK(!G::ReadMap(read, Proc, sm) && std::string(sm.why) == "its panes"); put(Lay + 0x320, M::All, 4);
++        {   const std::map<u32, u8> good = m; std::mt19937 r(11); const u32 from[] = { Proc, Main, Ask, Pi, Ut, La, Lay, Lay + 0x400, pane(M::Name), pane(M::Says), pane(M::Rows[2]) };
++            for (int k = 0; k < 20000; k++) { auto it = m.lower_bound(from[r() % 11] + r() % 0x500); if (it != m.end()) it->second = (u8)r(); if (G::ReadMap(read, Proc, sm)) CHECK(sm.up && sm.rows.size() <= 6); if (k % 20 == 19) m = good; } m = good; }
++        CHECK(G::ReadMap(read, Proc, sm) && sm == full);
++        const Settings had = GetSettings(); G::MapSeen look = full; look.fly = false; G::MapSeen large = full; large.says = std::string(160, 'W'); large.name = std::string(40, 'W'); large.rows = std::vector<std::string>(6, std::string(40, 'M'));
++        for (int style = 0; style < 4; style++) for (int what_ = 0; what_ < 4; what_++)
++        {
++            Settings s = had; s.uiStyle = (UiStyle)style; SetSettings(s); Host::App(true, true); G::MapPage page; const G::MapSeen &at = what_ == 0 ? full : what_ == 1 ? look : what_ == 2 ? none : large;
++            page.Step(at, false); CHECK(!page.Shown()); page.Step(at, true); CHECK(page.Shown()); const u32 v = page.Version(); page.Step(at, true); CHECK(page.Version() == v); page.Step(what_ == 2 ? full : none, true); CHECK(page.Version() != v); page.Step(at, true);
++            const UI::Rect box = G::MapPage::Area(); CHECK(box.x >= 0 && box.Right() <= 400 && box.Bottom() <= 240 && (box.w < 360 || box.h < 200));
++            for (const float aspect : { 16.f / 9.f, 2.f, 19.5f / 9.f })
++            {
++                UI::Design::SetPictureAspect(aspect); static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, box, 0); UI::Canvas cv(sf); cv.SetRecord(slot); page.Draw(cv);
++                const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l);
++                if (aspect < 1.8f) DumpBars(style, what_ == 0 ? "map-fly" : what_ == 1 ? "map" : what_ == 2 ? "map-none" : "map-large", { l });
++            }
++            UI::Design::SetPictureAspect(0.f);
++        }
++        SetSettings(had);
++    }
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..20ed135
+index 0000000..181105f
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1021 @@
+@@ -0,0 +1,1023 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -96254,6 +96600,7 @@ index 0000000..20ed135
 +#include "Gen6Dock.hpp"
 +#include "Gen6Talk.hpp"
 +#include "Gen6Hall.hpp"
++#include "Gen6Map.hpp"
 +#include "Gen6Pc.hpp"
 +#include "Gen6Save.hpp"
 +#include "Gen6Start.hpp"
@@ -96571,6 +96918,7 @@ index 0000000..20ed135
 +#include "gen6_pc_cases.inc"
 +#include "gen6_save_cases.inc"
 +#include "gen6_start_cases.inc"
++#include "gen6_map_cases.inc"
 +
 +    {   // The field panel: the gem, live HP, and where each sign leads; only its own places take a finger.
 +        const Settings had = GetSettings();
@@ -97796,7 +98144,7 @@ index 0000000..a1a9a29
 +{ { 2, 3, 3, 3, 0, 9, 2, 1 }, { 99,102,104,98,98,103,32,103,32,98,102,103,98,102,101,16,2,65280,0,10,97,99,16,2,65280,0,103,32,98,32,99,99,104,100,100,101,32,101,98,97,100,101,99,103,10,101,104,100,104,104,103,32,99,103,16,2,65280,4, 0 }, { "acg b cchdde ebadecg", "ehdhhg cg" } },
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..c29266b
+index 0000000..2874a2f
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,84 @@
@@ -97820,8 +98168,8 @@ index 0000000..c29266b
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.13.3", "region": "region-sapphire"},
-+    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.11.3", "region": "region-x"},
++    "stars-sapphire": {"name": "Stars menus for Alpha Sapphire", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.14.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Stars menus for Pok\u00e9mon X", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.12.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.

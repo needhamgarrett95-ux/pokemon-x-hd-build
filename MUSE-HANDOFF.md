@@ -3,21 +3,22 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.11.3, a test build. Branch only: no release, nothing posted.** It is the build before it with the save screen fixed again:
+**This is 0.12.0, a test build. Branch only: no release, nothing posted.** New on top of the save screen:
 
-- **Save from the X menu.** The game builds most screens with a numbered list of their parts, but not this one. The mod looked for that list, found none and let the old window show, every time. It now finds the parts by name, as the game does. That lookup was run against the game's own code: 92 of 92 the same in both games.
-- The same lookup now backs up the PC, start, Hall of Fame and ability-sign readers.
+- **HD map.** The X menu's Map, and the map that opens for Fly: the game's live map at the right in an HD frame, and the place's name, what is there and the line about it in HD beside it.
+- Moving the cursor, tapping, zooming and flying are the game's own, so everything on the map works as before.
+- Alpha Sapphire's extra lists on the map (Pokemon, Trainers, Secret Bases, Berries) still open in the large window, old look. They are next, with flying straight from our menus.
 
-**Bart:** push this kit to a new branch called `test-0.11.3`, not to main. It takes the place of the build before it.
+**Bart:** push this kit to a new branch called `test-0.12.0`, not to main. New files: `Gen6Map.hpp`, `Gen6Map.cpp` (already in the Makefile lists).
 
 All tests pass on a computer, also in other random orders, and every file compiles for the 3DS. **Not run on a phone yet.**
 
 **Garrett's test:**
-1. Check that the mod's page says 0.11.3.
-2. X menu, Save: the HD card, message and Yes / No. Say No.
-3. Save again and say Yes. Restart and load it.
+1. X menu, Map: move around, tap a few towns. Name and lines change along. B goes back.
+2. Fly: X menu, Pokemon, START for the game's party screen, pick the one with Fly. Choose a town and land there.
+3. Alpha Sapphire only: open one of the map's lists and come back.
 
-If the old window still shows: `stars-x.log`, please.
+If the old look shows: a screenshot and `stars-x.log`, please.
 
 ## Muse: build it
 
