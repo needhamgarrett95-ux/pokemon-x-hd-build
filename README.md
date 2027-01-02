@@ -48,13 +48,13 @@ Updated as builds land.
 ### Next
 - Trainer Card, keyboard/naming, shops.
 - Remaining screens: PSS, contests, and anything still falling back to game screen.
-- PC/Mac pack is out for testing, feedback wanted. Android not ready yet.
+- PC/Mac pack out, Windows Helix tested working, movement/companion fixes next. Android not ready yet.
 - Later: Throwback theme (OG X/Y UI style), easy Pokemon Y content merge (exclusives/encounters/Megas/items), follower Pokemon investigation.
 
 ### Known bugs / watching
 - Fly map bugs in test builds.
 - Startup performance after title splash, being tuned.
-- PC/Mac pack out for testing, feedback wanted. Android not ready yet.
+- PC Windows first test works (Helix, Stars Deluxe 0.2.6). Feedback: movement not clean like 3DS/Stars Deluxe, companion flower stays on screen except during text, keyboard not HD yet. Mac untested. Android not ready yet.
 
 No dates promised. Each piece ships only after real phone proof.
 
