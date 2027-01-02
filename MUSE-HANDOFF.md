@@ -3,27 +3,30 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.16.0, a test build. Branch only: no release, nothing posted.** It has everything of 0.17.0 to 0.17.4 / 0.15.0 to 0.15.4. It replaces all of them:
+**This is 0.16.1, a test build. Branch only: no release, nothing posted.** It has everything of 0.17.0 to 0.18.0 / 0.15.0 to 0.16.0. It replaces all of them:
 
 - **A minimap, and the field menu is inside it.** Instead of the gem there is a small HD map of where you are in the top left corner, in the frame of the theme. The road or town you are in is lit, with a blue mark on it. A tap opens it: a wider map with the place's name, the party's HP, and Pokemon, Bag and Map. A tap on the map closes it again.
-- It knows which place you are in, not where in it: on a long road the mark stays at the middle of that road. Inside houses it shows the town. In places the region's map doesn't have, it stays at the last one.
+- **Fixed: in 0.18.0 the map never found the place.** It stood in the middle of the region, with no mark and no name. Each game's own way to ask for the place is used now. (The place on our save card came from the same wrong spot.)
+- **The mark goes along the road with you.** In a town it stays at the town, also inside its houses. In places the region's map doesn't have, it stays at the last one. If the game's table can't be read, it is at the road's middle.
+- **The names of places are in HD:** the sign at the lower right when you come somewhere, in every theme. The game's own is hidden, ours has its words and stays as long. Pokemon X: with the road's second name, and Lumiose City's street names. Options > Text Boxes: Game brings the game's back.
 - The phone app's own L button lies over that corner, so a short press of L opens and closes it as well. (The games use L while walking only to turn the pages of the bottom screen, which our mod hides. L + R still shows that screen.)
-- Options > Display > **Minimap Spot**: Corner (top left), Top (beside L and ZL) or **Bottom (lower left; the panel opens upward; for PC, on a phone the D-pad lies there)**. Field Panel: Off hides it. When you come to another place the closed map waits four seconds, so that it doesn't lie over the place's name; at the bottom it doesn't have to.
-- **No more black outlines round people and Pokemon**, as in Stars Deluxe. Options > Display > **Outlines: On** brings the game's back. Either way it shows in the next place or battle that loads, not in the one on screen.
+- Options > Display > **Minimap Spot**: Corner (top left), Top (beside L and ZL) or **Bottom (lower left; the panel opens upward; for PC, on a phone the D-pad lies there)**. Field Panel: Off hides it.
+- **No more black outlines round people and Pokemon**, as in Stars Deluxe. Options > Display > **Outlines: On** brings the game's back. They were still there in 0.18.0: our change came too late. It is made at the very start now. This is a second try, not a proven fix. After a change of the setting, start the game again.
 - **ZR opens and closes the panel** too. Then Left and Right choose Pokemon, Bag or Map, A opens it, B closes the panel. The game gets none of these presses. Mouse and finger work as before.
 - On PC: `2` on the keyboard. On a controller, any button set to ZR in the app's Controls > Input, a stick press for example.
 - **Throwback, a hidden theme:** in our **Options**, press **X, Y, X, Y**. It is put on at once, and stays in Battle/UI Style from then on. Alpha Sapphire: brushed metal, teal enamel, an orange wire, a big dial. Pokemon X: chrome, dark green glass, ruled satin.
 - **Every theme, everywhere:** Honeycomb has its own save card, map, Hall of Fame and walking panel now, and the EV / IV page (X on the Summary's Stats page).
 - Prism Gold, Alola Edge and Classic look as before. The app is about 3 to 5 MB larger.
 
-**Bart:** push this kit to a new branch called `test-0.16.0`, not to main. All changes are inside the patch. **Don't write Throwback's buttons into the README, the roadmap or a post:** it is a surprise.
+**Bart:** push this kit to a new branch called `test-0.16.1`, not to main. All changes are inside the patch. **Don't write Throwback's buttons into the README, the roadmap or a post:** it is a surprise.
 
-All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone or PC yet.** Whether ZR reaches the mod in these two games is the thing to find out: the log says "panel: ZR, open". For the outlines it says "outlines: none".
+All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone or PC yet.** Whether ZR reaches the mod in these two games is the thing to find out: the log says "panel: ZR, open". For the outlines it says "outlines: none, from the start", for the map "minimap: place name ...", for the signs "place names: HD" and "place: ...".
 
 **Garrett's test:**
-0. The minimap: is it the right place? Walk from a town onto a road and into the next town, into a cave, into a house. Tap it: it opens, and closes with a tap on the map. Also while you walk. Is the place's name clear of it?
-0. **Check the version on the title screen first** (bottom right): it has to say 0.16.0. The screenshot with the lines still there was from 0.17.2 or older.
-0. Outlines: none in the field and in a battle. Walk through several areas, into houses and out again. Options > Outlines: On, walk into a house: they are back.
+0. The minimap: the blue mark and the place's name are there, and it is the right place. Walk from a town along a road to the next town: the mark moves with you. Into a cave, into a house.
+0. The place's name at the lower right: ours only, nothing of the game's black bar, not even for a moment. X: Lumiose City's streets.
+0. **Check the version on the title screen first** (bottom right): it has to say 0.16.1.
+0. Outlines: none in the field and in a battle. Walk through several areas, into houses and out again. Options > Outlines: On, start the game again: they are back.
 1. Walking: press ZR. The panel opens with a mark on Pokemon. Right, A: the Bag. B goes back to walking. Nobody is talked to by that A.
 2. X menu, Options: press X, Y, X, Y: Throwback is on. Look at the menu, Party, Bag, PC, map, save and a battle.
 3. Close the game and start it again: Throwback is still there.

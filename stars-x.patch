@@ -22,10 +22,10 @@ index 2f9cf51..04af5eb 100644
  }
 diff --git a/plugin/Includes/Gen6.hpp b/plugin/Includes/Gen6.hpp
 new file mode 100644
-index 0000000..dc92798
+index 0000000..0a9afbd
 --- /dev/null
 +++ b/plugin/Includes/Gen6.hpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,439 @@
 +#pragma once
 +
 +// Pokemon Alpha Sapphire and Pokemon X (cartridge versions; Target.hpp says which): where the game keeps what the HD menus show,
@@ -79,6 +79,12 @@ index 0000000..dc92798
 +        static const u32 MapCode = 0x42, RefMapCode = 0x3D78C8, RefMapCall = 0x3D7940;     // what it asks for the big map, which it starts itself
 +        // The field (GameManager +0x48): its X menu object, and 1 while the save screen stands in its place.
 +        static const u32 ManagerField = 0x48, FieldMenuObject = 0x174, FieldSaving = 0x17C;
++        // The table of all zones (a pointer to it; a record each, +0x1C the place's name line). The sign with the place's name:
++        // the field's, its picture at +0x18 (-> +4 the layout), its words at +0x1C, and 1 at SignMade once it is made. The
++        // list of who walks about (DataWalkers): each has the list at WalkerList, its id at +0xC (0xFF the player) and where
++        // it stands at +0x114 in the world's units, 180 to a cell of the world's table of zones (DataWorld).
++        static const u32 ZoneTable = 0x5F45BC, ZoneRecord = 0x38, Zones = 0x218, FieldSign = 0x168, SignMade = 0x22, SignSecond = 0;
++        static const u32 DataWorld = 0x10, DataWalkers = 0x20, WalkerSize = 0xAB0, WalkerList = 0x8B4, WalkersAt = 0x369C;
 +        // GameData -> the holder of the X menu's event (at +0x18 there).
 +        static const u32 MenuEventHolder = 0x1E4;
 +        // The X menu's one picture on the top screen, the gray bar with the arrow down: menu +0x74 -> +4, there a byte at +5
@@ -131,6 +137,8 @@ index 0000000..dc92798
 +        // be done there at +0x14, bit 5 the map. It starts the map the way the X menu starts its entries.
 +        static const u32 MapOpen = 0x3B45DC, MapHolder = 0x08, MapAllowed = 0x14, MapBit = 0x20, MapUse = 0x18;
 +        static const u32 ManagerField = 0x48, FieldMenuObject = 0x16C, FieldSaving = 0x174, MenuEventHolder = 0x1D8;
++        static const u32 FieldSign = 0x15C, SignMade = 0x27, SignSecond = 0x20;     // the second: its other words ("Vaniville Pathway")
++        static const u32 DataWorld = 0x10, DataWalkers = 0x20, WalkerSize = 0xAA8, WalkerList = 0x8AC, WalkersAt = 0x1490;
 +        static const u32 MenuArrow = 0x68, LayoutDrawn = 0x05, LayoutScreen = 0xB4, MenuTableEnd = 0xF04, MenuCursor = 0x76;
 +        static const u32 TalkUpdate = 0x3324F0, VtMsgWin = 0x599A60, ListUpdate = 0x3417EC, RefMsgWin = 0x3F6134, ArrowUpdate = 0x33F644;
 +        static const u32 PartySwap = 0x39E3FC, GetHeldItem = 0x4A16C8, SetHeldItem = 0x39D804, HealHp = 0x39DA08, SetStatus = 0x39D80C;
@@ -209,6 +217,24 @@ index 0000000..dc92798
 +    };
 +    Trainer ReadTrainer(const MemRead &read, const Where &at);
 +    bool PlaceLine(const MemRead &read, const Where &at, u16 &place);      // the place name's line alone
++    // Where in the place the player stands, 0 to 1 from its left and from its top, by the world's own table of zones. False:
++    // not a place on it (a house, a cave), or nothing that could be read. Reads the table once for each place.
++    class PlaceSpot
++    {
++    public:
++        bool Read(const MemRead &read, const Where &at, u16 place, float &x, float &y);
++    private:
++        bool Walker(const MemRead &read, const Where &at, float &x, float &z);
++        u32 m_list = 0, m_first = 0;        // the walkers' list and its first, once found
++        int m_player = -1;
++        u32 m_world = 0;
++        u16 m_place = 0, m_wide = 0, m_high = 0;
++        bool m_known = false;
++        int m_x0 = 0, m_y0 = 0, m_x1 = 0, m_y1 = 0;     // cells, the last ones included
++    };
++    // The sign with the place's name, while the player walks. `layout`: to hide it by. False: none, or not what it is taken for.
++    struct SignSeen { bool up = false; u32 layout = 0; std::string name, second; };
++    bool ReadSign(const MemRead &read, const Where &at, SignSeen &out);
 +
 +    // The game's own pocket numbers.
 +    enum class Pocket : u8 { Items, Medicine, TMs, Berries, KeyItems, Count };
@@ -821,10 +847,10 @@ index 0000000..2680d9b
 +}
 diff --git a/plugin/Includes/Gen6Dock.hpp b/plugin/Includes/Gen6Dock.hpp
 new file mode 100644
-index 0000000..bd8ba3a
+index 0000000..9eec1f9
 --- /dev/null
 +++ b/plugin/Includes/Gen6Dock.hpp
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,103 @@
 +#pragma once
 +
 +// The field panel: a small map of where the player is, while he walks (Gen6Map.hpp, MiniMap). A tap on it opens the party's HP, live, with three signs that go
@@ -880,10 +906,13 @@ index 0000000..bd8ba3a
 +        // almost black sheet over the game behind it (UI/SplitLayer.hpp; seen on the phone, 1 Jan 2027).
 +        static UI::Rect Area(void);
 +        u32 Version(void) const { return m_version; }
-+        static const u32 SignFor = 4000;        // ms the gem keeps out of the way of the place's name
 +        bool Moving(u64 now) const { return m_shown && m_turnAt != 0 && now < m_turnAt + 400; }
 +        void Draw(UI::Canvas &canvas, u64 now) const;
 +        const std::vector<Mon> &Team(void) const { return m_team; }
++        // For the log: the place's line, the spot on the map, and whether the world's table said where in it he is.
++        u16 Place(void) const { return m_place; }
++        const MiniMap::Spot &Here(void) const { return m_here; }
++        bool Exact(void) const { return m_exact; }
 +
 +    private:
 +        void Read(void);
@@ -898,11 +927,30 @@ index 0000000..bd8ba3a
 +        int m_spot = -1;
 +        MiniMap::Spot m_here;       // the last place the map has
 +        u16 m_place = 0;
-+        u64 m_signAt = 0;           // a new place: its name is up, where the gem would be
-+        bool m_signed = false;
++        PlaceSpot m_inPlace;
++        bool m_exact = false;
 +        u32 m_version = 0, m_free = 0, m_age = 0, m_look = 0;
 +        u64 m_turnAt = 0;
 +        std::vector<Mon> m_team;
++    };
++
++    // The name of a place the player comes to, at the lower right where the games have it: theirs is hidden (Gen6Main.cpp), ours
++    // stays as long as theirs would.
++    class PlaceSign
++    {
++    public:
++        void Step(bool up, const std::string &name, const std::string &second, u64 now);
++        bool Shown(void) const { return m_shown; }
++        bool Moving(u64 now) const { return m_shown && now < m_turnAt + Turn + 50; }
++        u32 Version(void) const { return m_version; }
++        static UI::Rect Area(void) { return UI::Rect{ 200, 196, 212, 44 }; }
++        void Draw(UI::Canvas &canvas, u64 now) const;
++        static const u32 Turn = 260;
++    private:
++        bool m_shown = false, m_up = false;
++        std::string m_name, m_second;
++        u64 m_turnAt = 0;
++        u32 m_version = 0;
 +    };
 +}
 +}
@@ -1210,10 +1258,10 @@ index 0000000..243f7d0
 +}
 diff --git a/plugin/Includes/Gen6Map.hpp b/plugin/Includes/Gen6Map.hpp
 new file mode 100644
-index 0000000..b57f4ad
+index 0000000..5a48c3e
 --- /dev/null
 +++ b/plugin/Includes/Gen6Map.hpp
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,138 @@
 +#pragma once
 +
 +// The region's map (DllTownmap.cro: the X menu's Map, and Fly) in HD. The map itself is the game's own, live: the app shows the
@@ -1312,12 +1360,14 @@ index 0000000..b57f4ad
 +        bool m_had = false, m_there = false;
 +    };
 +
-+    // The region round one place, small: the panel while walking (Gen6Dock.hpp). It knows the place by its name's line, not
-+    // where in it the player stands: on a road the whole road is lit, with the mark at its middle.
++    // The region round one place, small: the panel while walking (Gen6Dock.hpp). It knows the place by its name's line: the road
++    // is lit, with the mark on it.
 +    namespace MiniMap
 +    {
-+        struct Spot { int place = -1; float x = 0, y = 0; };
++        struct Spot { int place = -1; float x = 0, y = 0; bool operator==(const Spot &o) const { return place == o.place && x == o.x && y == o.y; } };
 +        bool Find(u16 line, Spot &out);     // false: a place the map doesn't have
++        // The same with where in the place the player is (Gen6::PlaceSpot): the nearest point of its road. Towns keep their middle.
++        void Along(float x, float y, Spot &spot);
 +        // In the window x, y, w, h of the pen; `unit` px for a unit of the map. Without a place: the region's middle.
 +        void Draw(const UI::Plate::Pen &pen, float x, float y, float w, float h, float unit, const Spot &you);
 +    }
@@ -1960,10 +2010,10 @@ index 0000000..1ddafc0
 +}
 diff --git a/plugin/Includes/Gen6Speed.hpp b/plugin/Includes/Gen6Speed.hpp
 new file mode 100644
-index 0000000..daf6cbe
+index 0000000..6669831
 --- /dev/null
 +++ b/plugin/Includes/Gen6Speed.hpp
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +#pragma once
 +
 +// Instant text and battle speed for the Gen 6 builds. The text table is the very one of the Ultra Sun build (FastTextPatches.hpp),
@@ -2006,6 +2056,9 @@ index 0000000..daf6cbe
 +    }
 +    // Once a frame, at no cost while the setting stays. What is set up already keeps its lines until the next place loads.
 +    std::string OutlineFrame(void);
++    // Before the game has started: it sets its lines up once, early (0.18.0 came too late and changed nothing). Without them
++    // whatever the setting, which isn't read yet; OutlineFrame puts them back if it says so.
++    std::string OutlineStart(void);
 +    // Once a frame; `battle` is DllBattle's base while a battle runs, else 0. A line for the log when something was changed,
 +    // or when the game's numbers weren't the ones expected (then nothing is written).
 +    std::string SpeedFrame(uint32_t battle);
@@ -2958,7 +3011,7 @@ index 0000000..8be6a35
 +    { 0xFF9AD8, 0xFFC595, 0xC7FFDE },
 +    { 0xFFE8F6, 0xFFF2E7, 0xF2FFF7 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..e449455 100644
+index 2fd9395..2b0b0ff 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -2972,11 +3025,11 @@ index 2fd9395..e449455 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.18.0
++SAPPHIRE_VERSION ?= 0.18.1
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.16.0
++SAPPHIRE_VERSION ?= 0.16.1
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -4913,10 +4966,10 @@ index 0000000..da067f1
 +}
 diff --git a/plugin/Sources/Gen6Data.cpp b/plugin/Sources/Gen6Data.cpp
 new file mode 100644
-index 0000000..e86cf4c
+index 0000000..c023c53
 --- /dev/null
 +++ b/plugin/Sources/Gen6Data.cpp
-@@ -0,0 +1,1070 @@
+@@ -0,0 +1,1162 @@
 +#include "Gen6.hpp"
 +
 +#include <algorithm>
@@ -5089,13 +5142,105 @@ index 0000000..e86cf4c
 +        return t;
 +    }
 +
-+    // The current zone's record: its place name's line in the low 10 bits of +0x1C.
++    static bool ZoneLine(const MemRead &read, u32 zone, u16 &line)
++    {
++        u32 zones = 0;
++        u8 word[2];
++        if (zone >= Addr::Zones || !Word(read, Addr::ZoneTable, zones) || zones == 0 || !read(zones + zone * Addr::ZoneRecord + 0x1C, word, 2)) return false;
++        line = Get16(word) & 0x3FF;
++        return true;
++    }
++    // The current zone's number is at +0xC (what the game itself asks for); its record is in the table. Until 0.18.0 the
++    // record was looked for at +0x94C0: that is a pack with the record in it, and no line came out of it.
 +    bool PlaceLine(const MemRead &read, const Where &at, u16 &place)
 +    {
-+        u32 zones = 0, zone = 0;
-+        u8 line[2];
-+        if (!at.ok || !Word(read, at.data + Addr::DataZone, zones) || !Word(read, zones + 0x94C0, zone) || zone == 0 || !read(zone + 0x1C, line, 2)) return false;
-+        place = Get16(line) & 0x3FF;
++        u32 zones = 0;
++        u8 zone[2];
++        return at.ok && Word(read, at.data + Addr::DataZone, zones) && zones != 0 && read(zones + 0x0C, zone, 2) && ZoneLine(read, Get16(zone), place);
++    }
++
++    bool PlaceSpot::Walker(const MemRead &read, const Where &at, float &x, float &z)
++    {
++        u32 list = 0, word = 0;
++        if (!Word(read, at.data + Addr::DataWalkers, list) || list == 0 || !Word(read, list + 4, word) || word != at.data) return false;
++        u32 first = 0;
++        if (!Word(read, list + Addr::WalkersAt, first) || (first & 3) != 0 || first < 0x1000) return false;
++        if (list != m_list || first != m_first) { m_list = list; m_first = first; m_player = -1; }
++        const auto is = [&](int i) {
++            u32 head[4] = {};
++            const u32 one = first + (u32)i * Addr::WalkerSize;
++            return read(one, head, sizeof(head)) && (head[1] & 1) != 0 && (head[3] & 0xFFFF) == 0xFF && Word(read, one + Addr::WalkerList, word) && word == list;
++        };
++        if (m_player < 0 || !is(m_player))
++        {
++            m_player = -1;
++            for (int i = 0; i < 32 && m_player < 0; i++) if (is(i)) m_player = i;
++            if (m_player < 0) return false;
++        }
++        float where[3];
++        if (!read(first + (u32)m_player * Addr::WalkerSize + 0x114, where, sizeof(where))) return false;
++        x = where[0]; z = where[2];
++        return x >= 0.f && x < 128.f * 180.f && z >= 0.f && z < 128.f * 180.f;     // not a number: false, too
++    }
++
++    bool PlaceSpot::Read(const MemRead &read, const Where &at, u16 place, float &x, float &y)
++    {
++        u32 world = 0;
++        u16 head[10] = {};      // +0xE blocks across, +0x10 down, +0x12 whether it has the table; 4 x 4 cells to a block
++        float px = 0.f, pz = 0.f;
++        if (!at.ok || place == 0 || !Word(read, at.data + Addr::DataWorld, world) || world == 0 || !read(world, head, sizeof(head))
++            || head[9] == 0 || head[7] == 0 || head[7] > 32 || head[8] == 0 || head[8] > 32 || !Walker(read, at, px, pz)) return false;
++        const int wide = head[7] * 4, high = head[8] * 4;
++        if (world != m_world || place != m_place || head[7] != m_wide || head[8] != m_high)
++        {
++            m_world = world; m_place = place; m_wide = head[7]; m_high = head[8];
++            m_known = false;
++            m_x0 = m_y0 = 1000; m_x1 = m_y1 = -1;
++            u16 row[128], last = 0xFFFF;
++            bool ours = false;
++            for (int cy = 0; cy < high; cy++)
++            {
++                if (!read(world + 0x14 + (u32)(cy * wide) * 2, row, (u32)wide * 2)) return false;
++                for (int cx = 0; cx < wide; cx++)
++                {
++                    if (row[cx] != last) { u16 line = 0; last = row[cx]; ours = ZoneLine(read, last, line) && (line & ~1) == (place & ~1); }
++                    if (!ours) continue;
++                    m_x0 = std::min(m_x0, cx); m_x1 = std::max(m_x1, cx); m_y0 = std::min(m_y0, cy); m_y1 = std::max(m_y1, cy);
++                }
++            }
++            m_known = m_x1 >= 0;
++        }
++        const float cx = px / 180.f, cy = pz / 180.f;
++        // Where he stands has to be in it: else this is another world than the one the place is on.
++        if (!m_known || cx < m_x0 - 1.f || cx > m_x1 + 2.f || cy < m_y0 - 1.f || cy > m_y1 + 2.f) return false;
++        x = std::max(0.f, std::min((cx - m_x0) / (m_x1 - m_x0 + 1), 1.f));
++        y = std::max(0.f, std::min((cy - m_y0) / (m_y1 - m_y0 + 1), 1.f));
++        return true;
++    }
++
++    bool ReadSign(const MemRead &read, const Where &at, SignSeen &out)
++    {
++        u32 field = 0, sign = 0, picture = 0, layout = 0;
++        u8 made = 0, drawn = 0;
++        out = SignSeen();
++        if (!at.ok || !Word(read, at.manager + Addr::ManagerField, field) || field == 0 || !Word(read, field + Addr::FieldSign, sign) || sign == 0 || (sign & 3) != 0
++            || !read(sign + Addr::SignMade, &made, 1) || made != 1 || !Word(read, sign + 0x18, picture) || picture == 0 || (picture & 3) != 0
++            || !Word(read, picture + 4, layout) || layout == 0 || (layout & 3) != 0 || !read(layout + Addr::LayoutDrawn, &drawn, 1) || drawn > 1) return false;
++        // A string of the game's: +4 where its letters are, +8 how many it has room for, +0xA how many it has.
++        const auto words = [&](u32 place, std::string &to) {
++            u32 string = 0, letters = 0;
++            u8 size[4], text[2 * 40] = {};
++            if (!Word(read, sign + place, string) || string == 0 || !Word(read, string + 4, letters) || letters == 0 || !read(string + 8, size, 4)) return false;
++            const u32 room = Get16(size), n = Get16(size + 2);
++            if (n > room || room > 0x200) return false;
++            const u32 take = std::min<u32>(n, 31);
++            if (take != 0 && !read(letters, text, take * 2)) return false;
++            to = Utf8(text, take);
++            return true;
++        };
++        if (!words(0x1C, out.name) || (Addr::SignSecond != 0 && !words(Addr::SignSecond, out.second))) { out = SignSeen(); return false; }
++        out.layout = layout;
++        out.up = drawn == 1 && !out.name.empty();
 +        return true;
 +    }
 +
@@ -5989,10 +6134,10 @@ index 0000000..e86cf4c
 +}
 diff --git a/plugin/Sources/Gen6Dock.cpp b/plugin/Sources/Gen6Dock.cpp
 new file mode 100644
-index 0000000..dd6f10f
+index 0000000..b2e58b2
 --- /dev/null
 +++ b/plugin/Sources/Gen6Dock.cpp
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,274 @@
 +// The field panel (Gen6Dock.hpp).
 +
 +#include "Gen6Dock.hpp"
@@ -6072,21 +6217,25 @@ index 0000000..dd6f10f
 +        m_version++;
 +    }
 +
-+    void Dock::Step(bool free, u64 now)
++    void Dock::Step(bool free, u64)
 +    {
 +        const int spot = (int)GetSettings().panelSpot;
 +        if (spot != m_spot) { m_spot = spot; m_version++; }
-+        // A new place: the game shows its name at the top left for a moment. The closed map waits until it is gone.
 +        if (!free) m_look = 0;
 +        u16 place = 0;
-+        if (free && m_mode != Mode::Off && m_look++ % 6 == 0 && PlaceLine(m_read, Locate(m_read), place) && place != m_place)
++        if (free && m_mode != Mode::Off && m_look++ % 6 == 0)
 +        {
-+            if (m_place != 0 && !Low()) { m_signAt = now; m_signed = true; }
-+            m_place = place;
-+            MiniMap::Find(place, m_here);
-+            m_version++;
++            const Where at = Locate(m_read);
++            if (PlaceLine(m_read, at, place))
++            {
++                MiniMap::Spot here;
++                float x = 0.f, y = 0.f;
++                m_exact = false;
++                if (!MiniMap::Find(place, here)) here = m_here;      // nowhere on the map: where he was last
++                else if (m_inPlace.Read(m_read, at, place, x, y)) { MiniMap::Along(x, y, here); m_exact = true; }
++                if (place != m_place || !(here == m_here)) { m_place = place; m_here = here; m_version++; }
++            }
 +        }
-+        if (m_signed && now >= m_signAt + SignFor) { m_signed = false; m_version++; }
 +        m_free = free && m_mode != Mode::Off ? std::min<u32>(m_free + 1, 1000) : 0;
 +        const bool shown = m_free >= (u32)Settle;       // not for the moment between two screens
 +        if (m_free == (u32)Settle || (shown && m_open && ++m_age >= (u32)ReadEvery)) { m_age = 0; Read(); }
@@ -6102,7 +6251,7 @@ index 0000000..dd6f10f
 +
 +    bool Dock::Turn(u64 now)
 +    {
-+        if (!m_shown || m_mark >= 0 || (m_signed && !m_open)) return false;
++        if (!m_shown || m_mark >= 0) return false;
 +        m_open = !m_open;
 +        m_turnAt = now;
 +        m_age = 0;
@@ -6149,7 +6298,6 @@ index 0000000..dd6f10f
 +    Dock::Hit Dock::Tap(int x, int y, u64 now)
 +    {
 +        if (!m_shown) return Hit::None;
-+        if (m_signed && !m_open) return Hit::None;
 +        if (!FingerFind(x, y, [&](int px, int py) { return At(px, py) != Hit::None; })) return Hit::None;
 +        const Hit hit = At(x, y);
 +        if (m_mark >= 0) { m_mark = -1; m_version++; }      // a finger: no mark
@@ -6174,7 +6322,6 @@ index 0000000..dd6f10f
 +        const UI::Color ink = UI::Rgb(0x0B, 0x15, 0x30), white = UI::Rgb(255, 255, 255);
 +        const int n = (int)m_team.size();
 +        const float left = Left(), wide = Box + (Wide - Box) * open, tall = Box + (Tall(n) - Box) * open;
-+        if (m_signed && !m_open) return;
 +        // The frame, and the map in it.
 +        Own::Plate(screen, left, Low() ? MapY() + Box - tall : MapY(), wide, tall, 16.f);
 +        const float in = honey ? 12.f : 9.f, mx = left + in, my = MapY() + in, mw = wide - 2.f * in, mh = Box - 2.f * in;
@@ -6227,6 +6374,41 @@ index 0000000..dd6f10f
 +        const UI::Slices::Info *gem = UI::Slices::Find(bloom);
 +        const float size = 46.f;
 +        if (gem != nullptr) screen.Stretched(bloom, left + wide - size + 6.f, Low() ? MapY() - 6.f : MapY() + Box - size + 6.f, size, size * gem->pngH / gem->pngW);
++    }
++
++    void PlaceSign::Step(bool up, const std::string &name, const std::string &second, u64 now)
++    {
++        if (up && (!m_up || name != m_name || second != m_second))
++        {
++            m_turnAt = m_up ? m_turnAt : now;       // another name while it stands: in its place
++            m_up = m_shown = true;
++            m_name = name; m_second = second;
++            m_version++;
++        }
++        else if (!up && m_up) { m_up = false; m_turnAt = now; m_version++; }
++        if (m_shown && !m_up && now >= m_turnAt + Turn) { m_shown = false; m_version++; }
++    }
++
++    void PlaceSign::Draw(UI::Canvas &canvas, u64 now) const
++    {
++        if (!m_shown) return;
++        const UI::Region::Scope look(OwnLook(GetSettings().uiStyle));
++        const bool honey = GetSettings().uiStyle == UiStyle::Honeycomb, two = !m_second.empty();
++        DZ::Begin(canvas);
++        const bool still = UI::StyleD::CurrentMotion() != UI::Entrance::Motion::Full;
++        const float t = still || now >= m_turnAt + Turn ? 1.f : (float)(now - m_turnAt) / (float)Turn, e = 1.f - (1.f - t) * (1.f - t) * (1.f - t), in = m_up ? e : 1.f - e;
++        const UI::Color ink = UI::Rgb(0x0B, 0x15, 0x30), white = UI::Rgb(255, 255, 255);
++        const float most = 560.f;
++        const Font big = P::Fit(Font{ 40.f, 1000, false, 3.f, 3.f, 0.f }, m_name, most, 20.f), small = P::Fit(Font{ 24.f, 1000, false, 2.f, 2.f, 0.f }, m_second, most, 14.f);
++        const float words = std::min(most, std::max(P::TextWidth(m_name, big), two ? P::TextWidth(m_second, small) : 0.f));
++        const float w = 92.f + words + 40.f, h = two ? 108.f : 84.f, x = 1920.f - 34.f - w, y = 1080.f - 30.f - h;
++        const Pen pen = P::PagePen(canvas).At(-DZ::Side() + (1.f - in) * 90.f, 0.f).Faded(in);
++        Own::Plate(pen, x, y, w, h);
++        const char *const bloom = honey ? "hc_f_nest_bloom" : "f_nest_bloom";
++        const UI::Slices::Info *gem = UI::Slices::Find(bloom);
++        if (gem != nullptr) pen.Stretched(bloom, x + 24.f, y + h / 2.f - 27.f, 54.f, 54.f * gem->pngH / gem->pngW);
++        pen.Text(m_name, x + 92.f, y + (two ? 42.f : h / 2.f), big, white, ink, DZ::Anchor::Mid);
++        if (two) pen.Text(m_second, x + 92.f, y + 79.f, small, UI::Rgb(0xD8, 0xE6, 0xFF), ink, DZ::Anchor::Mid);
 +    }
 +}
 +}
@@ -6522,10 +6704,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..fdf7f16
+index 0000000..6cc86a8
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2134 @@
+@@ -0,0 +1,2172 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -7085,6 +7267,8 @@ index 0000000..fdf7f16
 +    static std::atomic<bool> s_settled(false);              // the game is well on its way
 +    static G::Start s_start;                // the menu after the title
 +    static G::SaveCard s_save;              // the save screen's card; its words go by s_talk
++    static G::PlaceSign s_sign;             // the name of a place the player comes to
++    static std::atomic<bool> s_signDraws(false);
 +    static G::Bars s_bars;                  // a battle's HP bars, each on a layer of its own
 +    static std::atomic<bool> s_barsDraw(false);
 +    static volatile bool s_battleOn = false;
@@ -7153,11 +7337,11 @@ index 0000000..fdf7f16
 +    // Two layers the app alone draws (no pixels of ours): together they would be as large as a menu to it, see G::Dock::Area.
 +    static void TalkOnScreen(const Screen &screen)
 +    {
-+        static UI::Layer s_box, s_list, s_card, s_upper, s_saved, s_first, s_fame, s_round;
-+        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0, s_savedVersion = 0, s_firstVersion = 0, s_fameVersion = 0, s_roundVersion = 0;
-+        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false, s_savedOn = false, s_firstOn = false, s_fameOn = false, s_roundOn = false;
-+        const bool on = s_talkDraws.load(std::memory_order_relaxed) && UI::Record::HostActive();
-+        if (!on && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn && !s_savedOn && !s_firstOn && !s_fameOn && !s_roundOn) return;
++        static UI::Layer s_box, s_list, s_card, s_upper, s_saved, s_first, s_fame, s_round, s_name;
++        static u32 s_boxVersion = 0, s_listVersion = 0, s_cardVersion = 0, s_upperVersion = 0, s_savedVersion = 0, s_firstVersion = 0, s_fameVersion = 0, s_roundVersion = 0, s_nameVersion = 0;
++        static bool s_boxOn = false, s_listOn = false, s_cardOn = false, s_upperOn = false, s_savedOn = false, s_firstOn = false, s_fameOn = false, s_roundOn = false, s_nameOn = false;
++        const bool on = s_talkDraws.load(std::memory_order_relaxed) && UI::Record::HostActive(), sign = s_signDraws.load(std::memory_order_relaxed) && UI::Record::HostActive();
++        if (!on && !sign && !s_nameOn && !s_boxOn && !s_listOn && !s_cardOn && !s_upperOn && !s_savedOn && !s_firstOn && !s_fameOn && !s_roundOn) return;
 +        if (s_lock.TryLock() != 0)
 +        {
 +            const UI::Surface fb = SurfaceFromScreen(screen);
@@ -7169,6 +7353,7 @@ index 0000000..fdf7f16
 +            if (s_firstOn) s_first.Present(fb);
 +            if (s_fameOn) s_fame.Present(fb);
 +            if (s_roundOn) s_round.Present(fb);
++            if (s_nameOn) s_name.Present(fb);
 +            return;
 +        }
 +        UiInitFont();
@@ -7176,13 +7361,13 @@ index 0000000..fdf7f16
 +        const u64 now = osGetTime();
 +        const auto show = [&](UI::Layer &layer, bool &was, u32 &drawn, bool up, const UI::Rect &area, bool moving, int what) {
 +            if (!up) { if (was) layer.Hide(); was = false; return; }
-+            const u32 version = what == 7 ? s_map.Version() : what == 6 ? s_hall.Version() : what == 5 ? s_start.Version() : what == 4 ? s_save.Version() : what == 3 ? s_behind.Version() : s_talk.Version();
++            const u32 version = what == 8 ? s_sign.Version() : what == 7 ? s_map.Version() : what == 6 ? s_hall.Version() : what == 5 ? s_start.Version() : what == 4 ? s_save.Version() : what == 3 ? s_behind.Version() : s_talk.Version();
 +            bool redraw = !was || drawn != version || moving;
 +            if (!was || !layer.Matches(fb) || layer.Area().x != area.x || layer.Area().w != area.w) { layer.Setup(fb, area, 0, nullptr, 0); redraw = true; }
 +            if (redraw)
 +            {
 +                UI::Canvas canvas = layer.Begin();
-+                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 4) s_save.Draw(canvas, now); else if (what == 5) s_start.Draw(canvas, now); else if (what == 6) s_hall.Draw(canvas, now); else if (what == 7) s_map.Draw(canvas, now); else if (what == 2) s_talk.DrawLevel(canvas, now);
++                if (what == 1) s_talk.DrawList(canvas, now); else if (what == 4) s_save.Draw(canvas, now); else if (what == 5) s_start.Draw(canvas, now); else if (what == 6) s_hall.Draw(canvas, now); else if (what == 7) s_map.Draw(canvas, now); else if (what == 8) s_sign.Draw(canvas, now); else if (what == 2) s_talk.DrawLevel(canvas, now);
 +                else if (what == 3) { UI::Record::Lift(canvas.RecordSlot(), -(float)G::Talk::Above); s_behind.DrawTalk(canvas, now); } else s_talk.DrawTalk(canvas, now);
 +                drawn = version;
 +            }
@@ -7202,6 +7387,7 @@ index 0000000..fdf7f16
 +        show(s_fame, s_fameOn, s_fameVersion, on && s_hall.Shown(), G::HallCard::Area(), s_hall.Moving(now), 6);
 +        show(s_round, s_roundOn, s_roundVersion, on && s_map.Shown(), G::MapPage::Area(), s_map.Moving(now), 7);
 +        s_roundLayer = s_roundOn ? &s_round : nullptr;
++        show(s_name, s_nameOn, s_nameVersion, sign && s_sign.Shown(), G::PlaceSign::Area(), s_sign.Moving(now), 8);
 +        s_lock.Unlock();
 +    }
 +
@@ -7684,6 +7870,30 @@ index 0000000..fdf7f16
 +        return snap.in;
 +    }
 +
++    // The name of a place the player comes to. The game's own sign stays made as long as the field is there: hidden all that time,
++    // so that not a frame of it shows, and ours comes and goes with it, in its words (Lumiose City's streets have names, too).
++    static void SignFrame(const G::Flow::In &in, const G::Flow::Out &out, u64 now)
++    {
++        static u32 s_hidden = 0;
++        static bool s_said = false, s_up = false;
++        static G::SignSeen seen;
++        const bool field = in.scene == "DllField", able = field && in.hd && s_textBoxes && out.window == G::Window::Off && UI::Record::HostDrawsSlices();
++        if (!field) { s_hidden = 0; seen = G::SignSeen(); }
++        else if (able || s_hidden != 0)
++        {
++            if (!G::ReadSign(G::GameMemory, G::Locate(G::GameMemory), seen)) s_hidden = 0;
++            else if (able) { Cover(seen.layout, true); s_hidden = seen.layout; }
++            else { Cover(seen.layout, false); s_hidden = 0; }
++        }
++        const bool up = able && s_hidden != 0 && seen.up;
++        if (up && !s_up) Log("place: " + seen.name + (seen.second.empty() ? "" : " / " + seen.second));
++        s_up = up;
++        if (able && s_hidden != 0 && !s_said) { s_said = true; Log("place names: HD"); }
++        Lock lock(s_lock);
++        s_sign.Step(up && !s_menu->Shown(), seen.name, seen.second, now);
++        s_signDraws.store(s_sign.Shown() && !s_menu->Shown(), std::memory_order_relaxed);
++    }
++
 +    // The gem and its panel while the player walks (Gen6Dock.hpp). Every finger on the picture is ours then, as it is without
 +    // the panel: the game's bottom screen, which nobody sees, gets none. The keys stay the game's.
 +    static const char *s_want = nullptr;        // the page a tap asked for: X is pressed for the player, the menu opens there
@@ -7702,6 +7912,14 @@ index 0000000..fdf7f16
 +        {
 +            Lock lock(s_lock);
 +            s_dock.Step(free, now);
++            // Where the map has him, once for each place.
++            static u16 s_place = 0;
++            if (s_dock.Place() != s_place)
++            {
++                s_place = s_dock.Place();
++                const G::MiniMap::Spot &spot = s_dock.Here();
++                Log(Utils::Format("minimap: place name %u, spot %d at %d, %d, %s", (u32)s_place, spot.place, (int)spot.x, (int)spot.y, s_dock.Exact() ? "by where he stands" : "the place's middle"));
++            }
 +        }
 +        if (s_dock.Shown() != s_ours)
 +        {
@@ -8415,6 +8633,7 @@ index 0000000..fdf7f16
 +        StartFrame(in, out.window != G::Window::Off, now);
 +        TalkFrame(in, out, now);
 +        BarsFrame(in, out, now);
++        SignFrame(in, out, now);
 +        DockFrame(in, out, now);
 +        const bool shown = s_menu->Shown();
 +        if (s_shown && !shown) InputCaptureEndLetGo(AllKeys);       // what is still held stays hidden from the game until let go
@@ -8566,6 +8785,7 @@ index 0000000..fdf7f16
 +        std::string report;
 +        const bool system = VerifyHooks(*s_game, report);
 +        Log(report);
++        if (system) Log(G::OutlineStart());     // only where the code is the one we know
 +        if (!system)
 +        {
 +            Log("this copy's code isn't the cartridge version's (a game update installed?): nothing is touched");
@@ -8662,10 +8882,10 @@ index 0000000..fdf7f16
 +}
 diff --git a/plugin/Sources/Gen6Map.cpp b/plugin/Sources/Gen6Map.cpp
 new file mode 100644
-index 0000000..589aee3
+index 0000000..926d8dc
 --- /dev/null
 +++ b/plugin/Sources/Gen6Map.cpp
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,605 @@
 +// The region's map in HD (Gen6Map.hpp).
 +
 +#include "Gen6Map.hpp"
@@ -9186,6 +9406,29 @@ index 0000000..589aee3
 +                return true;
 +            }
 +            return false;
++        }
++
++        void Along(float x, float y, Spot &spot)
++        {
++            if (spot.place < 0) return;
++            const char kind = Places[spot.place].kind;
++            const At &at = Ats[spot.place];
++            const auto fine = [](float v) { return std::floor(v * 4.f + .5f) / 4.f; };       // less than a pixel of the picture
++            if (kind == 'A') { spot.x = fine(at.x + (x - .5f) * at.w); spot.y = fine(at.y + (.5f - y) * at.h); return; }
++            if (kind != 'R' && kind != 'S') return;
++            float l = 1e6f, r = -1e6f, b = 1e6f, t = -1e6f;
++            for (const Way &v : Ways)
++                if (v.place == spot.place) { l = std::min<float>(l, std::min(v.x0, v.x1)); r = std::max<float>(r, std::max(v.x0, v.x1)); b = std::min<float>(b, std::min(v.y0, v.y1)); t = std::max<float>(t, std::max(v.y0, v.y1)); }
++            if (r < l) return;
++            const float px = l + (r - l) * x, py = t - (t - b) * y;
++            float best = 1e12f;
++            for (const Way &v : Ways)
++            {
++                if (v.place != spot.place) continue;
++                const float nx = std::max<float>(std::min(v.x0, v.x1), std::min<float>(px, std::max(v.x0, v.x1))), ny = std::max<float>(std::min(v.y0, v.y1), std::min<float>(py, std::max(v.y0, v.y1)));
++                const float far = (nx - px) * (nx - px) + (ny - py) * (ny - py);
++                if (far < best) { best = far; spot.x = fine(nx); spot.y = fine(ny); }
++            }
 +        }
 +
 +        void Draw(const Pen &pen, float hx, float hy, float w, float h, float unit, const Spot &you)
@@ -11416,10 +11659,10 @@ index 0000000..4b14458
 +}
 diff --git a/plugin/Sources/Gen6Speed.cpp b/plugin/Sources/Gen6Speed.cpp
 new file mode 100644
-index 0000000..879be5d
+index 0000000..570d558
 --- /dev/null
 +++ b/plugin/Sources/Gen6Speed.cpp
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +// Instant text and battle speed (Gen6Speed.hpp): the numbers written into the running game, checked before every change.
 +
 +#include "Gen6Speed.hpp"
@@ -11456,18 +11699,19 @@ index 0000000..879be5d
 +        return Process::ProtectMemory(start, 0x1000, info.perm) && done;
 +    }
 +
-+    std::string OutlineFrame(void)
++    static int s_lines = 1;       // 1 the game's, 0 none, -1 left alone
++    static std::string OutlineTo(int want)
 +    {
-+        static int s_now = 1;       // 1 the game's, 0 none, -1 left alone
-+        const int want = GetSettings().outlines ? 1 : 0;
-+        if (s_now < 0 || s_now == want) return "";
-+        const auto &from = s_now ? Outline::Stock : Outline::None, &to = want ? Outline::Stock : Outline::None;
-+        if (!Matches(Outline::Steps, nullptr, from.data(), from.size())) { s_now = -1; return "outlines: other numbers there, left alone"; }
++        if (s_lines < 0 || s_lines == want) return "";
++        const auto &from = s_lines ? Outline::Stock : Outline::None, &to = want ? Outline::Stock : Outline::None;
++        if (!Matches(Outline::Steps, nullptr, from.data(), from.size())) { s_lines = -1; return "outlines: other numbers there, left alone"; }
 +        for (u32 i = 0; i < to.size(); i++)
-+            if (!PatchWord(Outline::Steps + 4 * i, to[i])) { s_now = -1; return "outlines: can't write"; }
-+        s_now = want;
-+        return want ? "outlines: the game's" : "outlines: none";
++            if (!PatchWord(Outline::Steps + 4 * i, to[i])) { s_lines = -1; return "outlines: can't write"; }
++        s_lines = want;
++        return want ? "outlines: the game's" : Matches(Outline::Steps, nullptr, to.data(), to.size()) ? "outlines: none" : "outlines: written, but not there";
 +    }
++    std::string OutlineStart(void) { const std::string said = OutlineTo(0); return said + ", from the start"; }
++    std::string OutlineFrame(void) { return OutlineTo(GetSettings().outlines ? 1 : 0); }
 +
 +    std::string SpeedFrame(u32 battle)
 +    {
@@ -375881,10 +376125,10 @@ index 0000000..1c2dfe7
 +#endif
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..399d245
+index 0000000..07f7270
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1091 @@
+@@ -0,0 +1,1138 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -376229,6 +376473,31 @@ index 0000000..399d245
 +#include "gen6_map_cases.inc"
 +#include "gen6_title_cases.inc"
 +
++    {   // The place's name: there as long as the game's, in every look, with and without a second line.
++        const Settings had = GetSettings(); Host::App(true, true);
++        for (const UiStyle style : { UiStyle::Current, UiStyle::AlolaEdge, UiStyle::Honeycomb, UiStyle::Region, UiStyle::Throwback })
++        {
++            Settings s = had; s.uiStyle = style; SetSettings(s);
++            G::PlaceSign sign; u64 t = 5000;
++            const auto lists = [&] { static int own = 0; std::vector<u8> px(400 * 240 * 3); const UI::Surface sf{ px.data(), 3, 1200, UI::PixelFormat::BGR8, 400, 240 }; const int slot = UI::Record::Begin(&own, G::PlaceSign::Area(), 0); UI::Canvas cv(sf); cv.SetRecord(slot); sign.Draw(cv, t); const auto &a = UI::Record::BlockForTest().slot[slot]; CHECK((a.flags & UI::Record::SlotOverflow) == 0); std::vector<u8> l(a.data, a.data + a.used); UI::Record::Hide(&own); CheckPictures(l); return l; };
++            sign.Step(false, "", "", t); CHECK(!sign.Shown());
++            sign.Step(true, "Oldale Town", "", t); CHECK(sign.Shown() && sign.Moving(t)); t += 1000; sign.Step(true, "Oldale Town", "", t); CHECK(!sign.Moving(t)); const auto one = lists(); const u32 v = sign.Version();
++            for (int i = 0; i < 100; i++) { t += 16; sign.Step(true, "Oldale Town", "", t); } CHECK(sign.Version() == v && lists() == one);
++            sign.Step(true, "Route 1", "Vaniville Pathway", t); CHECK(!sign.Moving(t) && lists() != one); sign.Step(true, "A name as long as no place of either of these games has", "", t); lists();
++            sign.Step(false, "", "", t); CHECK(sign.Shown()); t += 400; sign.Step(false, "", "", t); CHECK(!sign.Shown());
++        }
++        SetSettings(had);
++        // Read from the field: the words, the second ones in X, and nothing where it isn't what it should be.
++        const G::Where at = G::Locate([&](u32 a, void *d, u32 n) { return h.mem.Read(a, d, n); });
++        std::map<u32, u32> w = { { at.manager + G::Addr::ManagerField, 0x75000000u }, { 0x75000000u + G::Addr::FieldSign, 0x76000000u }, { 0x76000000u + (G::Addr::SignMade & ~3u), 1u << (8 * (G::Addr::SignMade & 3)) }, { 0x76000018u, 0x76000100u }, { 0x76000104u, 0x76000200u }, { 0x76000204u, 0x100u },
++            { 0x7600001Cu, 0x76000300u }, { 0x76000020u, 0x76000300u }, { 0x76000304u, 0x76000400u }, { 0x76000308u, 0x80u | 3u << 16 }, { 0x76000400u, 'O' | 'l' << 16 }, { 0x76000404u, 'd' } };
++        if (G::Addr::SignMade == 0x22) w[0x76000020u] = 1u << 16;
++        const G::MemRead read = [&](u32 a, void *d, u32 n) { for (u32 i = 0; i < n; i++) { const auto f = w.find((a + i) & ~3u); if (f != w.end()) ((u8 *)d)[i] = (u8)(f->second >> (8 * ((a + i) & 3))); else if (((a + i) >> 24) == 0x76 || !h.mem.Read(a + i, (u8 *)d + i, 1)) { if (((a + i) >> 24) != 0x76) return false; ((u8 *)d)[i] = 0; } } return true; };
++        G::SignSeen seen; CHECK(G::ReadSign(read, at, seen) && seen.up && seen.name == "Old" && seen.layout == 0x76000200u && seen.second == (G::Addr::SignSecond ? "Old" : ""));
++        w[0x76000204u] = 0; CHECK(G::ReadSign(read, at, seen) && !seen.up); w[0x76000204u] = 0x100u;
++        w[0x76000308u] = 0x80u | 0x90u << 16; CHECK(!G::ReadSign(read, at, seen) && seen.layout == 0); w[0x76000308u] = 0x80u | 3u << 16;
++        w[0x76000018u] = 0; CHECK(!G::ReadSign(read, at, seen)); w[0x75000000u + G::Addr::FieldSign] = 0; CHECK(!G::ReadSign(read, at, seen));
++    }
 +    for (int corner = 0; corner < 3; corner++) {   // The field panel: the small map, live HP, and where each sign leads; only its own places take a finger.
 +        const int gx = corner ? 6 : 88, gy = corner == 2 ? 222 : 16;
 +        const Settings had = GetSettings();
@@ -376236,7 +376505,23 @@ index 0000000..399d245
 +        std::map<u32, u8> live;      // the game goes on under it
 +        bool open = true; int reads = 0;
 +        u16 place = 0; const u32 zoneAt = G::Locate([&](u32 a, void *d, u32 n) { return h.mem.Read(a, d, n); }).data + G::Addr::DataZone;
-+        const G::MemRead look = [&](u32 a, void *d, u32 n) { reads++; if (!open) return false; if (place != 0) { const u32 v = a == zoneAt ? 0x70000000u : a == 0x700094C0u ? 0x70001000u : a == 0x7000101Cu ? place : 0u; if (v != 0) { memcpy(d, &v, n); return true; } } if (!h.mem.Read(a, d, n)) return false; for (u32 i = 0; i < n; i++) { const auto f = live.find(a + i); if (f != live.end()) ((u8 *)d)[i] = f->second; } return true; };
++        // A world of 2 x 1 blocks (8 x 4 cells): `place` (zone 7) has the cells 2 to 5 of each row, zone 3 the rest.
++        float atX = 0.f, atZ = 0.f; bool world = false;
++        const u32 dataAt = zoneAt - G::Addr::DataZone;
++        const auto made = [&](u32 a, u8 &v) {
++            const auto word = [&](u32 at, u32 value) { if (a >= at && a < at + 4) { v = (u8)(value >> (8 * (a - at))); return true; } return false; };
++            const auto real = [&](u32 at, float value) { u32 bits; memcpy(&bits, &value, 4); return word(at, bits); };
++            if (word(zoneAt, 0x70000000u) || word(0x7000000Cu, 7) || word(G::Addr::ZoneTable, 0x71000000u) || word(0x71000000u + 7 * 0x38 + 0x1C, place | 0x400u) || word(0x71000000u + 3 * 0x38 + 0x1C, 2)) return true;
++            if (!world) return word(dataAt + G::Addr::DataWorld, 0) || word(dataAt + G::Addr::DataWalkers, 0);
++            const u32 man = 0x73000000u + 2 * G::Addr::WalkerSize;
++            if (word(dataAt + G::Addr::DataWorld, 0x72000000u) || word(0x7200000Cu, 2u << 16) || word(0x72000010u, 1u | 1u << 16)) return true;
++            if (a >= 0x72000000u && a < 0x7200000Cu) { v = 0; return true; }
++            if (a >= 0x72000014u && a < 0x72000014u + 64) { const u32 c = (a - 0x72000014u) / 2; v = (a & 1) != 0 ? 0 : (c % 8 >= 2 && c % 8 <= 5) ? 7 : 3; return true; }
++            return word(dataAt + G::Addr::DataWalkers, 0x74000000u) || word(0x74000004u, dataAt) || word(0x74000000u + G::Addr::WalkersAt, 0x73000000u)
++                || word(man + 4, 1) || word(man + 0xC, 0xFF) || word(man + G::Addr::WalkerList, 0x74000000u) || real(man + 0x114, atX) || real(man + 0x118, 0.f) || real(man + 0x11C, atZ)
++                || (a >= 0x73000000u && a < 0x73000000u + 32 * G::Addr::WalkerSize && (v = 0, true));
++        };
++        const G::MemRead look = [&](u32 a, void *d, u32 n) { reads++; if (!open) return false; if (place != 0) { u8 *to = (u8 *)d; u32 got = 0; for (u32 i = 0; i < n; i++) got += made(a + i, to[i]) ? 1 : 0; if (got == n) return true; } if (!h.mem.Read(a, d, n)) return false; for (u32 i = 0; i < n; i++) { const auto f = live.find(a + i); if (f != live.end()) ((u8 *)d)[i] = f->second; } return true; };
 +        G::Dock dock; G::Pictures none; dock.Setup(look, &h.text, none);
 +        using D = G::Dock; u64 t = 1000;
 +        const auto frames = [&](bool free, int n) { while (n--) { t += 16; dock.Step(free, t); } };
@@ -376274,12 +376559,18 @@ index 0000000..399d245
 +        dock.Press(true, 0, t); CHECK(!dock.Turn(t) && dock.Marked()); dock.Press(true, 0, t); t += 2000;
 +        {   // Another place: the gem keeps away from its name for a moment, a panel that is open stays.
 +            live.clear(); dock.Set(D::Mode::Button); frames(true, 400); CHECK(dock.Shown() && !dock.Open()); const auto gem = lists();
-+place = SD_GEN6 == 1 ? 204 : 8; frames(true, 7); const auto road = lists(); CHECK(road != gem); place++; frames(true, 7); if (corner == 2) CHECK(lists() == road); frames(true, 260); CHECK(lists() == road);     // its second name is the same place
++place = SD_GEN6 == 1 ? 204 : 8; frames(true, 7); const auto road = lists(); CHECK(road != gem); place++; frames(true, 7); CHECK(lists() == road);     // its second name is the same place
 +            place = SD_GEN6 == 1 ? 172 : 10; frames(true, 7); CHECK(lists() != road);
-+            if (corner != 2) CHECK(dock.Tap(gx, gy, t) == D::Hit::None && !dock.Open());
-+            frames(true, 260); CHECK(lists() != road && lists() != gem); const auto town = lists(); place = 2; frames(true, 300); CHECK(lists() == town);     // nowhere on the map: where you were last
++            CHECK(lists() != gem); const auto town = lists(); place = 2; frames(true, 300); CHECK(lists() == town);     // nowhere on the map: where you were last
 +            place = SD_GEN6 == 1 ? 172 : 10; frames(true, 300); CHECK(dock.Tap(gx, gy, t) == D::Hit::Gem && dock.Open()); t += 2000;
 +            const auto wide = lists(); place = SD_GEN6 == 1 ? 170 : 6; frames(true, 7); CHECK(lists() != wide && dock.Open()); dock.Tap(gx, gy, t); CHECK(!dock.Open()); frames(true, 400);
++        }
++        {   // Where he stands: the mark goes along the road with him, and only as far as the road goes.
++            place = SD_GEN6 == 1 ? 222 : 38; world = true; atZ = 300.f; atX = 2 * 180.f; frames(true, 30); CHECK(dock.Exact());
++            const G::MiniMap::Spot from = dock.Here(); atX = 6 * 180.f - 1; atZ = 4 * 180.f - 1; frames(true, 7); const G::MiniMap::Spot to = dock.Here();
++            CHECK(from.place == to.place && std::fabs(from.x - to.x) + std::fabs(from.y - to.y) > 15.f);
++            atX = 0.f; frames(true, 7); CHECK(!dock.Exact()); atX = 1000.f * 180.f; frames(true, 7); CHECK(!dock.Exact()); atX = NAN; frames(true, 7); CHECK(!dock.Exact());
++            const u32 now = dock.Version(); frames(true, 60); CHECK(dock.Version() == now); world = false;
 +        }
 +        {   // Every place the map has: inside its picture, and nothing of it past the layer's list.
 +            dock.Set(D::Mode::Open); frames(true, 30); int known = 0;
@@ -377721,7 +378012,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..d33019d
+index 0000000..c8b3aff
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -377745,8 +378036,8 @@ index 0000000..d33019d
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.18.0", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.16.0", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.18.1", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.16.1", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
