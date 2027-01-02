@@ -3,36 +3,23 @@
 For Garrett's iPhone. The same HD menus as Alpha Sapphire and Ultra Sun, now for Pokemon X,
 in the **Stars app**. This is separate from the Alpha Sapphire mod: both can be installed.
 
-**This is 0.16.1, a test build. Branch only: no release, nothing posted.** It has everything of 0.17.0 to 0.18.0 / 0.15.0 to 0.16.0. It replaces all of them:
+**This is 0.17.0, a test build. Branch only: no release, nothing posted.** It is 0.18.1 / 0.16.1 with one experiment on top. If that one goes public, release 0.18.1 / 0.16.1, not this.
 
-- **A minimap, and the field menu is inside it.** Instead of the gem there is a small HD map of where you are in the top left corner, in the frame of the theme. The road or town you are in is lit, with a blue mark on it. A tap opens it: a wider map with the place's name, the party's HP, and Pokemon, Bag and Map. A tap on the map closes it again.
-- **Fixed: in 0.18.0 the map never found the place.** It stood in the middle of the region, with no mark and no name. Each game's own way to ask for the place is used now. (The place on our save card came from the same wrong spot.)
-- **The mark goes along the road with you.** In a town it stays at the town, also inside its houses. In places the region's map doesn't have, it stays at the last one. If the game's table can't be read, it is at the road's middle.
-- **The names of places are in HD:** the sign at the lower right when you come somewhere, in every theme. The game's own is hidden, ours has its words and stays as long. Pokemon X: with the road's second name, and Lumiose City's street names. Options > Text Boxes: Game brings the game's back.
-- The phone app's own L button lies over that corner, so a short press of L opens and closes it as well. (The games use L while walking only to turn the pages of the bottom screen, which our mod hides. L + R still shows that screen.)
-- Options > Display > **Minimap Spot**: Corner (top left), Top (beside L and ZL) or **Bottom (lower left; the panel opens upward; for PC, on a phone the D-pad lies there)**. Field Panel: Off hides it.
-- **No more black outlines round people and Pokemon**, as in Stars Deluxe. Options > Display > **Outlines: On** brings the game's back. They were still there in 0.18.0: our change came too late. It is made at the very start now. This is a second try, not a proven fix. After a change of the setting, start the game again.
-- **ZR opens and closes the panel** too. Then Left and Right choose Pokemon, Bag or Map, A opens it, B closes the panel. The game gets none of these presses. Mouse and finger work as before.
-- On PC: `2` on the keyboard. On a controller, any button set to ZR in the app's Controls > Input, a stick press for example.
-- **Throwback, a hidden theme:** in our **Options**, press **X, Y, X, Y**. It is put on at once, and stays in Battle/UI Style from then on. Alpha Sapphire: brushed metal, teal enamel, an orange wire, a big dial. Pokemon X: chrome, dark green glass, ruled satin.
-- **Every theme, everywhere:** Honeycomb has its own save card, map, Hall of Fame and walking panel now, and the EV / IV page (X on the Summary's Stats page).
-- Prism Gold, Alola Edge and Classic look as before. The app is about 3 to 5 MB larger.
+- **Pokemon-Amie on the whole picture, a first test.** The game's upper camera gets the lower screen's view, as wide as the picture. Petting with a finger right on the Pokemon. Large ones that take both screens (Tyranitar, Snorlax) get one view over both.
+- **Only the camera and the finger.** The Puffs, hearts, buttons and minigames don't have their HD version yet, and may not show at all on the picture. **L + R brings the game's own lower screen with all its buttons**, as before; another L + R changes its size and takes it away.
+- How to get there: L + R while walking, on the lower screen go to Pokemon-Amie, Play. Then L + R until the window is gone.
+- Nothing else has changed.
 
-**Bart:** push this kit to a new branch called `test-0.16.1`, not to main. All changes are inside the patch. **Don't write Throwback's buttons into the README, the roadmap or a post:** it is a surprise.
+**Bart:** push this kit to a new branch called `test-0.17.0`, not to main. All changes are inside the patch. Throwback's buttons stay out of the README, the roadmap and posts.
 
-All tests pass on a computer, also in other random orders, and the code compiles for the 3DS. **Not run on a phone or PC yet.** Whether ZR reaches the mod in these two games is the thing to find out: the log says "panel: ZR, open". For the outlines it says "outlines: none, from the start", for the map "minimap: place name ...", for the signs "place names: HD" and "place: ...".
+All tests pass on a computer and the code compiles for the 3DS. **Not run on a phone or PC yet**, and this one reaches into the game's drawing: save first. If Amie crashes or looks wrong, everything else still works without opening it.
 
-**Garrett's test:**
-0. The minimap: the blue mark and the place's name are there, and it is the right place. Walk from a town along a road to the next town: the mark moves with you. Into a cave, into a house.
-0. The place's name at the lower right: ours only, nothing of the game's black bar, not even for a moment. X: Lumiose City's streets.
-0. **Check the version on the title screen first** (bottom right): it has to say 0.16.1.
-0. Outlines: none in the field and in a battle. Walk through several areas, into houses and out again. Options > Outlines: On, start the game again: they are back.
-1. Walking: press ZR. The panel opens with a mark on Pokemon. Right, A: the Bag. B goes back to walking. Nobody is talked to by that A.
-2. X menu, Options: press X, Y, X, Y: Throwback is on. Look at the menu, Party, Bag, PC, map, save and a battle.
-3. Close the game and start it again: Throwback is still there.
-4. Honeycomb: the save card, the map, and X on the Stats page.
-If something looks wrong, send a screenshot and `stars-x.log`.
-
+**Garrett's test, a screen recording would be best:**
+1. Save. Open Amie, Play. Does the Pokemon fill the whole picture, without being stretched? Is there an empty edge left or right?
+2. Pet it with the finger: does it react where you touch?
+3. L + R for the window with the game's own buttons: show the Puffs, the minigames, switching, and going back. That shows where the HD buttons have to go.
+4. A large Pokemon, if you have one.
+`stars-x.log` says "amie: both cameras found" and what it did.
 
 ## Muse: build it
 

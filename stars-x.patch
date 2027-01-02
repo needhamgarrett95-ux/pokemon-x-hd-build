@@ -20,6 +20,20 @@ index 2f9cf51..04af5eb 100644
 +    // A frame for it alone, while ButtonsUpdate doesn't run: its presses and releases are told to the game once a frame.
 +    void ButtonsActionFrame(void);
  }
+diff --git a/plugin/Includes/Cursor.hpp b/plugin/Includes/Cursor.hpp
+index 24b5a4c..6f010c2 100644
+--- a/plugin/Includes/Cursor.hpp
++++ b/plugin/Includes/Cursor.hpp
+@@ -41,6 +41,9 @@ namespace OneScreen
+     // still sees them). A touch held when it ends stays hidden until lifted.
+     // `owner`: a bit per screen (1 field choices, 2 battle menu, 4 field message box, 8 X menu, 16 field Party, 32 field Bag, 64 HD sub-screens: Ride Pager..., 128 move learning, 256 / 2048 title screen, 512 Pokedex, 1024 PC boxes, 4096 Rotom's boxes).
+     void CursorHideTouch(u32 owner, bool hide);
++    // Where a finger on the picture is on the touch screen, for a page that shows more or less than that (Amie): the game gets
++    // the place it gives, or no touch (false). CaptureRealTouch keeps the finger's own place. nullptr: as it is.
++    void CursorMapTouch(bool (*map)(u16 &x, u16 &y));
+     // main.cpp's scene check, each time it reads the scene; `newScene`: it has changed. The owners that hold the touch as the
+     // scene changes are noted, but those few that don't belong to a scene (Cursor.cpp, HideStays); at the next check, a frame
+     // later, those of them that haven't asked for it again since (CursorHideTouch(owner, true)) are let go. A screen of ours that
 diff --git a/plugin/Includes/Gen6.hpp b/plugin/Includes/Gen6.hpp
 new file mode 100644
 index 0000000..0a9afbd
@@ -463,6 +477,79 @@ index 0000000..0a9afbd
 +    };
 +    // The item's icon number (the game's table), and whether it has one of its own.
 +    bool ItemIconIndex(const MemRead &read, u16 item, u16 &icon);
++}
++}
+diff --git a/plugin/Includes/Gen6Amie.hpp b/plugin/Includes/Gen6Amie.hpp
+new file mode 100644
+index 0000000..185d1f2
+--- /dev/null
++++ b/plugin/Includes/Gen6Amie.hpp
+@@ -0,0 +1,67 @@
++#pragma once
++
++// Pokemon-Amie on the whole picture. The game films one room with two cameras, one for each screen: the lower one has the
++// Pokemon, the upper one what is above it. Here the upper camera gets the lower one's view, as wide as the picture, and for
++// the large ones, which take both screens, a view over both. And a finger on the picture goes to the place of the lower
++// screen that shows the same spot. Docs: ALPHA-SAPPHIRE.md, "Amie". Pure; the hook is in Gen6Main.cpp.
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++#include "Target.hpp"
++
++namespace OneScreen
++{
++namespace Gen6
++{
++namespace Amie
++{
++    // In DllKawaigari: a word that has the address of its data, there +4 the play screen with its cameras and its mode.
++    static const uint32_t DataWord = SD_GEN6 == 1 ? 0x40F4C : 0x40CE4;
++    static const uint32_t Play = 0x04, Low = 0x18, High = 0x1C, Mode = 0x13E;
++    // The camera's class table, "look from here at that", and the setters of its shape and its angle (a float each).
++    static const uint32_t VtCamera = SD_GEN6 == 1 ? 0x5DD8AC : 0x597BDC, LookAt = SD_GEN6 == 1 ? 0x393D3C : 0x37C2B4;
++    static const uint32_t SetAspect = SD_GEN6 == 1 ? 0x3945F0 : 0x37CB68, SetAngle = SD_GEN6 == 1 ? 0x3944E4 : 0x37CA5C;
++    static const uint32_t LookAtCode[4] = { 0xE92D4070, 0xE1A04000, 0xE5900000, 0xE1A05002 }, SetterCode[2] = { 0xE92D4010, 0xE1A04000 };
++
++    static constexpr float Angle = 0.35f;                   // the game's own, top to bottom, both cameras
++    static constexpr float Shape = 16.f / 9.f, LowShape = 4.f / 3.f;
++
++    struct Vec { float x, y, z; };
++    // What the picture shows: `angle` from top to bottom, `up` its middle above the lower camera's.
++    struct View { float angle = Angle, up = 0.f; };
++
++    inline bool Large(uint8_t mode) { return mode == 2 || mode == 3; }      // 2 on the way to both screens, 3 there, 4 on the way back
++
++    // `both`: 0 the lower view alone, 1 both. `to`: where to look at, from `from`. False: no direction to speak of.
++    inline bool Blend(const Vec &from, const Vec &low, const Vec &high, float both, Vec &to, View &view)
++    {
++        const Vec l = { low.x - from.x, low.y - from.y, low.z - from.z }, h = { high.x - from.x, high.y - from.y, high.z - from.z };
++        const float ll = std::sqrt(l.x * l.x + l.y * l.y + l.z * l.z), hl = std::sqrt(h.x * h.x + h.y * h.y + h.z * h.z);
++        if (!(ll > 1e-3f) || !(hl > 1e-3f) || !(ll < 1e7f) || !(hl < 1e7f)) return false;
++        const float between = std::acos(std::max(-1.f, std::min(1.f, (l.x * h.x + l.y * h.y + l.z * h.z) / (ll * hl))));
++        if (!(between < 1.f)) return false;                 // the screens are some 0.4 apart
++        const float k = std::max(0.f, std::min(1.f, both)) / 2.f;
++        Vec d = { l.x / ll * (1.f - k) + h.x / hl * k, l.y / ll * (1.f - k) + h.y / hl * k, l.z / ll * (1.f - k) + h.z / hl * k };
++        const float dl = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
++        view.up = std::acos(std::max(-1.f, std::min(1.f, (d.x * l.x + d.y * l.y + d.z * l.z) / (dl * ll))));
++        view.angle = Angle + between * 2.f * k;
++        to = Vec{ from.x + d.x / dl * ll, from.y + d.y / dl * ll, from.z + d.z / dl * ll };
++        return true;
++    }
++
++    // A finger on the picture (0 to 319, 0 to 239 over all of it) on the lower screen. False: a spot the lower screen hasn't.
++    inline bool Finger(const View &view, float x, float y, float &lx, float &ly)
++    {
++        const float t = std::tan(view.angle / 2.f), low = std::tan(Angle / 2.f), c = std::cos(view.up), s = std::sin(view.up);
++        const float u = (x - 159.5f) / 160.f * t * Shape, v = (119.5f - y) / 120.f * t;
++        const float ahead = c - v * s, above = v * c + s;
++        if (!(ahead > 1e-3f)) return false;
++        lx = 159.5f + u / ahead / (low * LowShape) * 160.f;
++        ly = 119.5f - above / ahead / low * 120.f;
++        return lx > -0.5f && lx < 319.5f && ly > -0.5f && ly < 239.5f;
++    }
++}
 +}
 +}
 diff --git a/plugin/Includes/Gen6Bars.hpp b/plugin/Includes/Gen6Bars.hpp
@@ -3011,7 +3098,7 @@ index 0000000..8be6a35
 +    { 0xFF9AD8, 0xFFC595, 0xC7FFDE },
 +    { 0xFFE8F6, 0xFFF2E7, 0xF2FFF7 },
 diff --git a/plugin/Makefile b/plugin/Makefile
-index 2fd9395..2b0b0ff 100644
+index 2fd9395..f51610f 100644
 --- a/plugin/Makefile
 +++ b/plugin/Makefile
 @@ -14,10 +14,24 @@ CTRPFLIB ?= $(DEVKITPRO)/libctrpf
@@ -3025,11 +3112,11 @@ index 2fd9395..2b0b0ff 100644
 +ifeq ($(SD_GEN6),1)
 +PLGNAME  := stars-sapphire
 +BUILD    := Build-sapphire
-+SAPPHIRE_VERSION ?= 0.18.1
++SAPPHIRE_VERSION ?= 0.19.0
 +else ifeq ($(SD_GEN6),2)
 +PLGNAME  := stars-x
 +BUILD    := Build-x
-+SAPPHIRE_VERSION ?= 0.16.1
++SAPPHIRE_VERSION ?= 0.17.0
 +else
  PLGNAME  := usum-onescreen
 +BUILD    := Build
@@ -3098,6 +3185,35 @@ index 638d6cb..bae18c6 100644
      void ButtonsSetPhotoCombo(u32 keys) { s_photoCombo = keys; }
      u32 ButtonsPhotoComboHits(void) { return s_photoComboHits; }
      u32 ButtonsPhotoComboReads(void) { return s_photoComboReads; }
+diff --git a/plugin/Sources/Cursor.cpp b/plugin/Sources/Cursor.cpp
+index 6b4bd6d..d257e84 100644
+--- a/plugin/Sources/Cursor.cpp
++++ b/plugin/Sources/Cursor.cpp
+@@ -80,6 +80,8 @@ namespace OneScreen
+ 
+     // Replaces the reader at 0x2826F0 (USUM v1.2):
+     // (touch shm, samples out, max samples, int *count out, int *, int *).
++    static bool (*volatile s_map)(u16 &x, u16 &y) = nullptr;
++    void CursorMapTouch(bool (*map)(u16 &x, u16 &y)) { s_map = map; }
+     static u32 TouchReadHook(u32 shm, TouchSample *out, s32 max, s32 *count, s32 *a, s32 *b)
+     {
+         const u32 result = HookContext::GetCurrent().OriginalFunction<u32>(shm, out, max, count, a, b);
+@@ -109,6 +111,15 @@ namespace OneScreen
+             if (KeptOut(out[0].touching != 0, out[0].x, out[0].y))
+                 for (s32 i = 0; i < n; i++) out[i].touching = 0;
+         }
++        bool (*const map)(u16 &, u16 &) = s_map;
++        if (map != nullptr && !IsTouching())
++            for (s32 i = 0; i < n; i++)
++            {
++                u16 mx = out[i].x, my = out[i].y;
++                if (!out[i].touching) continue;
++                if (map(mx, my)) { out[i].x = mx; out[i].y = my; }
++                else out[i].touching = 0;
++            }
+         MaskTouchSamples(s_capture, InputCaptureRequest(), out, n);
+         LimitTouchSamples(s_limitState, s_limit, out, n);
+         // A screen that takes taps itself (CursorHideTouch): the game sees none, and a touch held
 diff --git a/plugin/Sources/Game.cpp b/plugin/Sources/Game.cpp
 index 8acf604..60517b2 100644
 --- a/plugin/Sources/Game.cpp
@@ -6704,10 +6820,10 @@ index 0000000..0d6df59
 +}
 diff --git a/plugin/Sources/Gen6Main.cpp b/plugin/Sources/Gen6Main.cpp
 new file mode 100644
-index 0000000..6cc86a8
+index 0000000..db19b72
 --- /dev/null
 +++ b/plugin/Sources/Gen6Main.cpp
-@@ -0,0 +1,2172 @@
+@@ -0,0 +1,2275 @@
 +// Stars Deluxe's screens over Pokemon Alpha Sapphire: the plugin's start, its frame and its one hook into the game's X
 +// menu (docs/ALPHA-SAPPHIRE.md). Built instead of main.cpp with `make SD_GEN6=1`.
 +//
@@ -6752,6 +6868,7 @@ index 0000000..6cc86a8
 +#include "Gen6Save.hpp"
 +#include "Gen6Speed.hpp"
 +#include "Gen6Start.hpp"
++#include "Gen6Amie.hpp"
 +#include "InputCapture.hpp"
 +#include "Panel.hpp"
 +#include "Scene.hpp"
@@ -7894,6 +8011,106 @@ index 0000000..6cc86a8
 +        s_signDraws.store(s_sign.Shown() && !s_menu->Shown(), std::memory_order_relaxed);
 +    }
 +
++    // Pokemon-Amie (Gen6Amie.hpp). On the game's thread, for every camera that is told where to look: only Amie's two are ours.
++    static Hook s_amieHook;
++    static bool s_amieHooked = false;
++    static std::atomic<u32> s_amieWord(0), s_amiePlay(0), s_amieViews(0);
++    static volatile float s_amieAngle = G::Amie::Angle, s_amieUp = 0.f;
++    static float s_amieBoth = 0.f;
++    typedef void (*CameraSet)(u32 camera, float value) __attribute__((pcs("aapcs-vfp")));
++    static u32 AmieHook(u32 camera, const G::Amie::Vec *from, const G::Amie::Vec *to)
++    {
++        namespace A = G::Amie;
++        HookContext &hook = HookContext::GetCurrent();
++        const u32 play = s_amiePlay.load(std::memory_order_relaxed);
++        if (play != 0 && from != nullptr && to != nullptr)
++        {
++            // Asked anew each time: the screen may just have gone, and another camera have its place.
++            static A::Vec s_from, s_low;
++            static u32 s_shaped = 0;
++            u32 data = 0, now = 0, cams[2] = {}, table = 0;
++            u8 mode = 0;
++            if (G::GameMemory(s_amieWord.load(std::memory_order_relaxed), &data, 4) && G::GameMemory(data + A::Play, &now, 4) && now == play && G::GameMemory(play + A::Low, cams, 8)
++                && (camera == cams[0] || camera == cams[1]) && cams[0] != cams[1] && G::GameMemory(cams[1], &table, 4) && table == A::VtCamera && G::GameMemory(play + A::Mode, &mode, 1))
++            {
++                const auto look = [&](const A::Vec &at, const A::View &view) {
++                    if (s_shaped != cams[1]) { ((CameraSet)A::SetAspect)(cams[1], A::Shape); s_shaped = cams[1]; s_amieAngle = 0.f; }
++                    if (std::fabs(view.angle - s_amieAngle) > 1e-4f) ((CameraSet)A::SetAngle)(cams[1], view.angle);
++                    s_amieAngle = view.angle; s_amieUp = view.up;
++                    s_amieViews.fetch_add(1, std::memory_order_relaxed);
++                    return hook.OriginalFunction<u32>(cams[1], &s_from, &at);
++                };
++                if (camera == cams[0])
++                {
++                    s_from = *from; s_low = *to;
++                    s_amieBoth = std::max(0.f, std::min(1.f, s_amieBoth + (A::Large(mode) ? 0.07f : -0.07f)));
++                    const u32 result = hook.OriginalFunction<u32>(camera, from, to);
++                    if (s_amieBoth <= 0.f) look(s_low, A::View());
++                    return result;
++                }
++                if (s_amieBoth <= 0.f) return 0;        // has its view already
++                A::Vec at;
++                A::View view;
++                if (A::Blend(s_from, s_low, *to, s_amieBoth, at, view)) return look(at, view);
++            }
++        }
++        return hook.OriginalFunction<u32>(camera, from, to);
++    }
++    static bool AmieFinger(u16 &x, u16 &y)
++    {
++        G::Amie::View view;
++        view.angle = s_amieAngle; view.up = s_amieUp;
++        float lx = 0.f, ly = 0.f;
++        if (!G::Amie::Finger(view, x, y, lx, ly)) return false;
++        x = (u16)std::max(0.f, std::min(lx + .5f, 319.f)); y = (u16)std::max(0.f, std::min(ly + .5f, 239.f));
++        return true;
++    }
++    static bool s_amieTouch = false;        // the finger is the Pokemon's
++    static void StartAmie(void)
++    {
++        namespace A = G::Amie;
++        u32 look[4] = {}, aspect[2] = {}, angle[2] = {};
++        const bool known = G::GameMemory(A::LookAt, look, 16) && std::memcmp(look, A::LookAtCode, 16) == 0 && G::GameMemory(A::SetAspect, aspect, 8) && std::memcmp(aspect, A::SetterCode, 8) == 0
++                           && G::GameMemory(A::SetAngle, angle, 8) && std::memcmp(angle, A::SetterCode, 8) == 0;
++        if (known)
++        {
++            s_amieHook.InitializeForMitm(A::LookAt, (u32)AmieHook);
++            s_amieHooked = s_amieHook.Enable() == HookResult::Success;
++        }
++        // No window over it then; what the player's file says counts for more.
++        if (s_amieHooked) s_ownWindows.insert(s_ownWindows.begin(), { "DllKawaigari", G::Window::Off });
++        Log(s_amieHooked ? "amie: its camera is ours" : known ? "amie: no hook, the game's own" : "amie: other code there, the game's own");
++    }
++    static void AmieFrame(const G::Flow::In &in, const G::Flow::Out &out)
++    {
++        namespace A = G::Amie;
++        static u32 s_said = 0, s_frames = 0;
++        static u8 s_mode = 0xFF;
++        u32 table = 0, base = 0, data = 0, play = 0, cams[2] = {}, tables[2] = {};
++        u8 mode = 0;
++        const bool there = s_amieHooked && in.scene == "DllKawaigari" && s_sceneAt != 0 && Process::Read32(s_sceneAt, table) && (base = CroModuleOf(table)) != 0
++                           && G::GameMemory(base + A::DataWord, &data, 4) && data != 0 && (data & 3) == 0 && G::GameMemory(data + A::Play, &play, 4) && play != 0 && (play & 3) == 0
++                           && G::GameMemory(play + A::Low, cams, 8) && G::GameMemory(cams[0], &tables[0], 4) && G::GameMemory(cams[1], &tables[1], 4) && tables[0] == A::VtCamera && tables[1] == A::VtCamera;
++        if (there)
++        {
++            s_amieWord.store(base + A::DataWord, std::memory_order_relaxed);
++            s_amiePlay.store(play, std::memory_order_relaxed);
++            G::GameMemory(play + A::Mode, &mode, 1);
++            if (s_said != play) { s_said = play; s_frames = 0; s_mode = 0xFF; Log("amie: both cameras found"); }
++            if (++s_frames == 90) Log(Utils::Format("amie: %u views set in 90 frames", s_amieViews.load(std::memory_order_relaxed)));
++            if (mode != s_mode) { s_mode = mode; Log(Utils::Format("amie: mode %u, angle %d, up %d", (u32)mode, (int)(s_amieAngle * 1000.f), (int)(s_amieUp * 1000.f))); }
++        }
++        else
++        {
++            s_amiePlay.store(0, std::memory_order_relaxed);
++            s_amieViews.store(0, std::memory_order_relaxed);
++            if (in.scene != "DllKawaigari") s_said = 0;
++        }
++        // With a window up the finger is on that, and the app gives it its place.
++        const bool touch = there && s_amieViews.load(std::memory_order_relaxed) != 0 && out.window == G::Window::Off && !s_menu->Shown() && UI::Record::HostTapsOnPicture();
++        if (touch != s_amieTouch) { s_amieTouch = touch; CursorMapTouch(touch ? AmieFinger : nullptr); }
++    }
++
 +    // The gem and its panel while the player walks (Gen6Dock.hpp). Every finger on the picture is ours then, as it is without
 +    // the panel: the game's bottom screen, which nobody sees, gets none. The keys stay the game's.
 +    static const char *s_want = nullptr;        // the page a tap asked for: X is pressed for the player, the menu opens there
@@ -8635,13 +8852,14 @@ index 0000000..6cc86a8
 +        BarsFrame(in, out, now);
 +        SignFrame(in, out, now);
 +        DockFrame(in, out, now);
++        AmieFrame(in, out);
 +        const bool shown = s_menu->Shown();
 +        if (s_shown && !shown) InputCaptureEndLetGo(AllKeys);       // what is still held stays hidden from the game until let go
 +        s_shown = shown;
 +        s_layerOn = shown || s_battle.Shown() || s_dock.Shown();
 +        SetWindow(out.window);
 +        // While nothing of the bottom screen shows, a tap on the picture must not press what lies there unseen.
-+        UI::Record::SetTouchBlock(!shown && !s_battleOn && !s_dock.Shown() && !s_talkTouch && !s_starting && out.window == G::Window::Off);
++        UI::Record::SetTouchBlock(!shown && !s_battleOn && !s_dock.Shown() && !s_talkTouch && !s_starting && !s_amieTouch && out.window == G::Window::Off);
 +        if (!shown) CursorUpdate();
 +
 +        // Instant text and the battle's waits.
@@ -8865,6 +9083,7 @@ index 0000000..6cc86a8
 +                Log(Utils::Format("save screen hook: %d", (int)s_saveHooked));
 +            }
 +            else Log("the text box's code differs: it stays the game's");
++            StartAmie();
 +        }
 +        WriteLog(true);
 +
@@ -376125,10 +376344,10 @@ index 0000000..1c2dfe7
 +#endif
 diff --git a/plugin/tests/gen6_menu_test.cpp b/plugin/tests/gen6_menu_test.cpp
 new file mode 100644
-index 0000000..07f7270
+index 0000000..4e62e60
 --- /dev/null
 +++ b/plugin/tests/gen6_menu_test.cpp
-@@ -0,0 +1,1138 @@
+@@ -0,0 +1,1160 @@
 +// Alpha Sapphire's menus on the PC (Gen6Data.cpp, Gen6Menu.cpp) over a made-up save and RomFS (gen6_fixture.py): what they
 +// read, what they ask the game for, how the orders are carried out, and a long run of random keys and taps in all looks.
 +//
@@ -376146,6 +376365,7 @@ index 0000000..07f7270
 +#include "Gen6Battle.hpp"
 +#include "Gen6Bars.hpp"
 +#include "Gen6Dock.hpp"
++#include "Gen6Amie.hpp"
 +#include "Gen6Talk.hpp"
 +#include "Gen6Hall.hpp"
 +#include "Gen6Map.hpp"
@@ -376473,6 +376693,27 @@ index 0000000..07f7270
 +#include "gen6_map_cases.inc"
 +#include "gen6_title_cases.inc"
 +
++    {   // Amie: a finger on the picture lands on the spot of the lower screen that shows the same thing.
++        namespace A = G::Amie; float x = 0, y = 0; const A::View plain;
++        CHECK(A::Finger(plain, 159.5f, 119.5f, x, y) && std::fabs(x - 159.5f) < .01f && std::fabs(y - 119.5f) < .01f);
++        CHECK(A::Finger(plain, 159.5f + 90.f, 30.f, x, y) && std::fabs(x - 279.5f) < .01f && std::fabs(y - 30.f) < .01f && !A::Finger(plain, 10.f, 100.f, x, y) && !A::Finger(plain, 310.f, 100.f, x, y));
++        // Any spot of the room, filmed by the lower camera and by the picture's: the same finger. Also over both screens.
++        std::mt19937 r(7); std::uniform_real_distribution<float> q(-1.f, 1.f); int inside = 0;
++        for (int i = 0; i < 20000; i++)
++        {
++            const A::Vec from = { q(r) * 50, 60 + q(r) * 30, 300 + q(r) * 50 }; const float tilt = q(r) * .2f, apart = .3f + q(r) * .1f, both = i % 3 == 0 ? 0.f : i % 3 == 1 ? 1.f : std::fabs(q(r));
++            const auto dir = [&](float a) { return A::Vec{ from.x, from.y + std::sin(a) * 250.f, from.z - std::cos(a) * 250.f }; };
++            A::Vec to; A::View v; CHECK(A::Blend(from, dir(tilt), dir(tilt + apart), both, to, v)); CHECK(std::fabs(v.angle - (A::Angle + apart * both)) < .002f);
++            const float mid = std::atan2(to.y - from.y, from.z - to.z); CHECK(std::fabs(mid - tilt - v.up) < .002f);
++            const float a = tilt + q(r) * A::Angle, side = q(r) * .2f;     // a spot: up by a, aside by `side`, as seen from `from`
++            const auto film = [&](float centre, float angle, float shape, float &fx, float &fy) { const float py = std::sin(a), pz = std::cos(a), up = py * std::cos(centre) - pz * std::sin(centre), ahead = pz * std::cos(centre) + py * std::sin(centre), t = std::tan(angle / 2); fx = 159.5f + side / ahead / (t * shape) * 160; fy = 119.5f - up / ahead / t * 120; };
++            float px, py, lx, ly; film(mid, v.angle, A::Shape, px, py); film(tilt, A::Angle, A::LowShape, lx, ly);
++            const bool on = A::Finger(v, px, py, x, y); CHECK(std::fabs(x - lx) < 1.f && std::fabs(y - ly) < 1.f); inside += on;
++            if (lx > 1 && lx < 318 && ly > 1 && ly < 238) CHECK(on);
++        }
++        CHECK(inside > 2000); A::Vec to; A::View v; CHECK(!A::Blend({ 0, 0, 0 }, { 0, 0, 0 }, { 1, 0, 0 }, 1, to, v) && !A::Blend({ 0, 0, 0 }, { NAN, 0, 0 }, { 1, 0, 0 }, 1, to, v) && !A::Blend({ 0, 0, 0 }, { 1, 0, 0 }, { -1, 0, 0 }, 1, to, v));
++        CHECK(!A::Large(0) && !A::Large(1) && A::Large(2) && A::Large(3) && !A::Large(4));
++    }
 +    {   // The place's name: there as long as the game's, in every look, with and without a second line.
 +        const Settings had = GetSettings(); Host::App(true, true);
 +        for (const UiStyle style : { UiStyle::Current, UiStyle::AlolaEdge, UiStyle::Honeycomb, UiStyle::Region, UiStyle::Throwback })
@@ -378012,7 +378253,7 @@ index 0000000..4e4a380
 +open(S+'Includes/Gen6MapArt.inc','w').write(p+'#endif\n'+w+'#endif\n')
 diff --git a/tools/package-sapphire.py b/tools/package-sapphire.py
 new file mode 100755
-index 0000000..c8b3aff
+index 0000000..4f5eb47
 --- /dev/null
 +++ b/tools/package-sapphire.py
 @@ -0,0 +1,86 @@
@@ -378036,8 +378277,8 @@ index 0000000..c8b3aff
 +
 +ROOT = pathlib.Path(__file__).resolve().parent.parent
 +GAMES = {
-+    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.18.1", "region": "region-sapphire"},
-+    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.16.1", "region": "region-x"},
++    "stars-sapphire": {"name": "Project Delta", "game": "Pok\u00e9mon Alpha Sapphire (cartridge version)", "title_id": "000400000011C500", "version": "0.19.0", "region": "region-sapphire"},
++    "stars-x": {"name": "Project Helix", "game": "Pok\u00e9mon X (cartridge version)", "title_id": "0004000000055D00", "version": "0.17.0", "region": "region-x"},
 +}
 +# The pictures of both looks, Alola Edge and Honeycomb (hc_...), and those they share. The game's own look (r_...,
 +# plugin/Includes/UI/Region.hpp) comes from its region folder; the title plate in it belongs to the app's "ui" pictures.
